@@ -9,6 +9,21 @@
   --warn: #f59e0b;
   --danger: #ef4444;
 }
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --border: #cbd5e1;
+    --text: #0f172a;
+    --muted: #334155;
+    --accent: #047857;
+    --accent-bright: #065f46;
+  }
+  .topbar { background: rgba(248, 250, 252, 0.92); }
+  .chip, .btn-small { background: #e2e8f0; color: #0f172a; }
+  code { background: rgba(4, 120, 87, 0.12); color: #065f46; }
+  .telemetry-box, .transcript-box { background: #f1f5f9; }
+}
 
 * { box-sizing: border-box; }
 .skip-link {
@@ -61,8 +76,9 @@ a:hover { text-decoration: underline; }
 .nav-links a { color: var(--muted); }
 .nav-links a:hover { color: var(--text); }
 .btn-outline {
+  display: inline-flex; align-items: center; min-height: 44px;
   border: 1px solid var(--accent); color: var(--accent-bright) !important;
-  padding: 0.4rem 0.85rem; border-radius: 8px; font-weight: 600;
+  padding: 0.45rem 0.9rem; border-radius: 8px; font-weight: 600;
 }
 
 .hero {
@@ -93,7 +109,7 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
 .chapter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; font-size: 0.82rem; color: var(--muted); }
 .chip, .btn-small {
   background: #162030; color: var(--text); border: 1px solid var(--border);
-  padding: 0.35rem 0.65rem; border-radius: 8px; cursor: pointer; font-size: 0.8rem;
+  padding: 0.5rem 0.78rem; min-height: 44px; border-radius: 8px; cursor: pointer; font-size: 0.82rem;
 }
 .chip:hover, .btn-small:hover { border-color: var(--accent); color: var(--accent-bright); }
 .accent-chip { border-color: rgba(16, 185, 129, 0.55); color: var(--accent-bright); font-weight: 600; }

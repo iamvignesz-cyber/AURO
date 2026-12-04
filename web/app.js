@@ -4,6 +4,7 @@ const unmuteBtn = document.getElementById("unmuteBtn");
 if (unmuteBtn && video) {
   unmuteBtn.addEventListener("click", () => {
     video.muted = !video.muted;
+    unmuteBtn.setAttribute("aria-pressed", String(!video.muted));
     unmuteBtn.textContent = video.muted ? "🔊 Unmute Audio" : "🔇 Mute Audio";
     video.play().catch(() => {});
   });
@@ -189,14 +190,18 @@ function applyFsmAndHud(found, err, dist, conf) {
   ctx.fillStyle = "#fde047";
   ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px conf=${conf.toFixed(2)} d=${dist}cm`, 8, H - 9);
 
+  const icon = cls === "danger" ? "⛔ " : (cls === "warn" ? "⚠ " : "✓ ");
   simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
   simConf.textContent = conf.toFixed(2);
-  simState.textContent = status;
+  simState.textContent = icon + status;
   simState.className = cls;
-  simFault.textContent = latchedFault;
+  simFault.textContent = latchedFault === "OK" ? "✓ OK" : `⛔ ${latchedFault}`;
   simFault.className = latchedFault === "OK" ? "ok" : "danger";
   simSerial.textContent = serialCmd;
   simPwm.textContent = `L: ${prevL} | R: ${prevR}`;
+  offsetEl.setAttribute("aria-valuenow", offsetEl.value);
+  curveEl.setAttribute("aria-valuenow", curveEl.value);
+  distEl.setAttribute("aria-valuenow", distEl.value);
 }
 
 function updateSyntheticSim() {
@@ -290,6 +295,7 @@ function stopWebcam() {
     webcamStream.getTracks().forEach((t) => t.stop());
     webcamStream = null;
   }
+  webcamBtn.setAttribute("aria-pressed", "false");
   webcamBtn.textContent = "Use Laptop Webcam";
   updateSyntheticSim();
 }
@@ -302,6 +308,7 @@ webcamBtn.addEventListener("click", async () => {
   if (sweepTimer) {
     clearInterval(sweepTimer);
     sweepTimer = null;
+    autoBtn.setAttribute("aria-pressed", "false");
     autoBtn.textContent = "Auto-Drive Sweep";
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -312,6 +319,7 @@ webcamBtn.addEventListener("click", async () => {
     webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 }, audio: false });
     webcamVideo.srcObject = webcamStream;
     await webcamVideo.play();
+    webcamBtn.setAttribute("aria-pressed", "true");
     webcamBtn.textContent = "Stop Webcam";
     processWebcamFrame();
   } catch (e) {
@@ -363,10 +371,12 @@ autoBtn.addEventListener("click", () => {
   if (sweepTimer) {
     clearInterval(sweepTimer);
     sweepTimer = null;
+    autoBtn.setAttribute("aria-pressed", "false");
     autoBtn.textContent = "Auto-Drive Sweep";
     return;
   }
   latchedFault = "OK";
+  autoBtn.setAttribute("aria-pressed", "true");
   autoBtn.textContent = "Stop Sweep";
   let tick = 0;
   sweepTimer = setInterval(() => {

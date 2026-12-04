@@ -64,7 +64,7 @@
           <button class="chip" data-seek="22.2">3. Live Simulation</button>
           <button class="chip" data-seek="34.8">4. Real-World Uses</button>
           <button class="chip" data-seek="46.0">5. Benchmarks</button>
-          <button id="unmuteBtn" class="chip accent-chip" type="button">🔊 Unmute Voice &amp; Music</button>
+          <button id="unmuteBtn" class="chip accent-chip" type="button" aria-pressed="false">🔊 Unmute Voice &amp; Music</button>
         </div>
       </div>
 
@@ -112,23 +112,23 @@
           <label for="tapeOffset">
             Tape Lateral Offset: <strong id="offsetReadout">+0 px</strong>
           </label>
-          <input id="tapeOffset" type="range" min="-120" max="120" value="0" />
+          <input id="tapeOffset" type="range" min="-120" max="120" value="0" aria-valuemin="-120" aria-valuemax="120" aria-valuenow="0" />
 
           <label for="tapeCurve">
             Far-Band Lookahead Curve: <strong id="curveReadout">+0 px</strong>
           </label>
-          <input id="tapeCurve" type="range" min="-60" max="60" value="0" />
+          <input id="tapeCurve" type="range" min="-60" max="60" value="0" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="0" />
 
           <label for="obstacleDist">
             HC-SR04 Ultrasonic Distance: <strong id="distReadout">85 cm</strong>
           </label>
-          <input id="obstacleDist" type="range" min="5" max="150" value="85" />
+          <input id="obstacleDist" type="range" min="5" max="150" value="85" aria-valuemin="5" aria-valuemax="150" aria-valuenow="85" />
 
           <div class="toggle-row">
             <label><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
             <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
-              <button id="webcamBtn" class="btn-small" type="button">Use Laptop Webcam</button>
-              <button id="autoDemoBtn" class="btn-small" type="button">Auto-Drive Sweep</button>
+              <button id="webcamBtn" class="btn-small" type="button" aria-pressed="false">Use Laptop Webcam</button>
+              <button id="autoDemoBtn" class="btn-small" type="button" aria-pressed="false">Auto-Drive Sweep</button>
               <button id="resetFaultBtn" class="btn-small" type="button">Reset Latch (R)</button>
             </div>
           </div>
@@ -200,23 +200,23 @@
 
       <div class="gallery-grid-5">
         <figure class="card photo-card">
-          <img src="images/assembled-hardware.jpg" alt="Assembled 4WD robot hardware on workbench" />
+          <img src="images/assembled-hardware.jpg" alt="Assembled 4WD robot hardware on workbench" width="360" height="270" loading="lazy" decoding="async" />
           <figcaption><strong>Full Stack</strong> — C270, L298N, 3×18650, Pi 4, Uno &amp; HC-SR04</figcaption>
         </figure>
         <figure class="card photo-card">
-          <img src="images/chassis-top.jpg" alt="4WD acrylic chassis top deck" />
+          <img src="images/chassis-top.jpg" alt="4WD acrylic chassis top deck" width="360" height="270" loading="lazy" decoding="async" />
           <figcaption><strong>Top Deck</strong> — Central slots cleanly route motor leads</figcaption>
         </figure>
         <figure class="card photo-card">
-          <img src="images/chassis-front.jpg" alt="4WD chassis front clearance with brass standoffs" />
+          <img src="images/chassis-front.jpg" alt="4WD chassis front clearance with brass standoffs" width="360" height="270" loading="lazy" decoding="async" />
           <figcaption><strong>Brass Standoffs</strong> — 2-tier clearance isolating lower drive bay</figcaption>
         </figure>
         <figure class="card photo-card">
-          <img src="images/motors-side.jpg" alt="Side view of dual BO motors" />
+          <img src="images/motors-side.jpg" alt="Side view of dual BO motors" width="360" height="270" loading="lazy" decoding="async" />
           <figcaption><strong>BO Motor Pairs</strong> — Left &amp; right parallel banks (<code>OUT1..4</code>)</figcaption>
         </figure>
         <figure class="card photo-card">
-          <img src="images/chassis-underside.jpg" alt="Underside of 4WD chassis and mounts" />
+          <img src="images/chassis-underside.jpg" alt="Underside of 4WD chassis and mounts" width="360" height="270" loading="lazy" decoding="async" />
           <figcaption><strong>Underside Bay</strong> — 4WD T-brackets, wheels &amp; switch layout</figcaption>
         </figure>
       </div>
