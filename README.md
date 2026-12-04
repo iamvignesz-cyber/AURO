@@ -37,6 +37,7 @@
 ## Hardware Build & Documentation
 
 - [**Complete A-to-Z Hardware Engineering Guide**](docs/HARDWARE_A_TO_Z.md) — BOM, dual-rail power schematic, Arduino `D5..D12` pinout, 4WD parallel motor wiring, and calibration steps.
+- [**Innovation, Novelty & Brutally Honest Comparison**](docs/NOVELTY_AND_COMPARISON.md) — Comparison vs. IR arrays, buried wires, and LiDAR ROS bots, plus 6 real-world deployments with engineering limits.
 - [**Benchmarks & Verification Methodology**](docs/BENCHMARKS.md) — Synthetic compute budget vs. real `30 FPS` camera ceiling, C++ firmware tests, Python unit tests, PTY serial integration, and pending physical track checks.
 - [**Security Policy**](SECURITY.md) | [**Deployment Guide**](DEPLOY.md) | [**Verification Log**](CHECKS.md) | [**Troubleshooting & Contributing**](CONTRIBUTING.md)
 
