@@ -126,13 +126,13 @@
 
           <div class="toggle-row">
             <label><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
-            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <div class="btn-group">
               <button id="webcamBtn" class="btn-small" type="button" aria-pressed="false">Use Laptop Webcam</button>
               <button id="autoDemoBtn" class="btn-small" type="button" aria-pressed="false">Auto-Drive Sweep</button>
               <button id="resetFaultBtn" class="btn-small" type="button">Reset Latch (R)</button>
             </div>
           </div>
-          <video id="webcamFeed" autoplay playsinline muted style="display:none"></video>
+          <video id="webcamFeed" autoplay playsinline muted class="is-hidden"></video>
 
           <div class="telemetry-box" aria-live="polite" aria-label="Live simulated robot telemetry">
             <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
@@ -197,7 +197,7 @@
         </article>
       </div>
 
-      <div class="card" style="margin-top:1.25rem;overflow-x:auto;">
+      <div class="card comparison-card">
         <h3>Where Meta Monkey Differs (Comparison Matrix)</h3>
         <table class="pin-table">
           <thead><tr><th>Capability</th><th>Bottom IR Array</th><th>Buried Inductive Wire</th><th>LiDAR / ROS SLAM</th><th>Meta Monkey (Ours)</th></tr></thead>
@@ -282,28 +282,28 @@
       <div class="bench-grid">
         <div class="card bench-card">
           <h3>Synthetic Vision Compute Budget (Not Physical Robot Speed)</h3>
-          <p class="section-sub" style="margin-bottom:0.75rem;">Real robot control is capped at <strong>30 FPS (33.3 ms/frame)</strong> by the USB webcam. Below shows compute headroom on synthetic <code>320×240</code> frames (200 iterations):</p>
+          <p class="section-sub bench-intro">Real robot control is capped at <strong>30 FPS (33.3 ms/frame)</strong> by the USB webcam. Compute headroom measured via <code>tests/benchmark.py</code> on synthetic <code>320×240</code> frames (400 iterations):</p>
           <div class="bar-row">
-            <span>Vision HSV + Connected Components (<code>0.48 ms</code> mean)</span>
-            <div class="bar"><div style="width:97%">1.4% of 33.3 ms 30 FPS budget</div></div>
+            <span>Vision HSV + Connected Components (<code>0.42 ms</code> mean)</span>
+            <div class="bar"><div class="bar-fill-99">1.3% of 33.3 ms 30 FPS budget</div></div>
           </div>
           <div class="bar-row">
-            <span>MJPEG HUD Composite + JPEG Encode (<code>0.66 ms</code> mean)</span>
-            <div class="bar"><div style="width:95%">2.0% of 33.3 ms 30 FPS budget</div></div>
+            <span>MJPEG HUD Composite + JPEG Encode (<code>0.53 ms</code> mean)</span>
+            <div class="bar"><div class="bar-fill-98">1.6% of 33.3 ms 30 FPS budget</div></div>
           </div>
           <div class="bar-row">
-            <span>Combined Vision + HUD Compute (<code>1.14 ms</code> mean)</span>
-            <div class="bar"><div style="width:98%">3.4% of 33.3 ms frame budget</div></div>
+            <span>Combined Vision + HUD Compute (<code>0.96 ms</code> mean)</span>
+            <div class="bar"><div class="bar-fill-97">2.9% of 33.3 ms frame budget</div></div>
           </div>
         </div>
 
         <div class="card bench-card">
           <h3>Automated Verification Scope (No Hardware Claims Fabricated)</h3>
           <ul class="spec-list">
-            <li><strong>Arduino C++ Firmware Tests (<code>7/7</code> via <code>g++</code>):</strong> Verified fail-safe <code>-1</code> ultrasonic fault latch, persistent <code>&lt; 20 cm</code> obstacle latch, <code>500 ms</code> pulse watchdog, <code>E</code> E-stop, <code>R</code> reset check, and malformed packet rejection.</li>
-            <li><strong>Python Unit Tests (<code>9/9</code>):</strong> Connected-component reflection rejection, PID anti-windup, PWM slew-rate limiting, HUD Bearer-token auth (<code>401</code>/<code>200</code>), and serial disconnect safety.</li>
+            <li><strong>Arduino C++ Firmware Tests (<code>7/7</code> via <code>g++</code> + <code>cppcheck</code>):</strong> Verified fail-safe <code>-1</code> ultrasonic fault latch, persistent <code>&lt; 20 cm</code> obstacle latch, <code>500 ms</code> pulse watchdog, <code>E</code> E-stop, <code>R</code> reset check, and malformed packet rejection.</li>
+            <li><strong>Python &amp; Web Unit Tests (<code>15+</code> tests, <code>&gt;93%</code> coverage via <code>pytest</code> + <code>hypothesis</code>):</strong> Connected-component reflection rejection, PID anti-windup, PWM slew-rate limiting, fail-closed HUD auth (<code>401</code>/<code>429</code>/<code>200</code>), WCAG 2.2 AA &amp; strict CSP checks, and serial disconnect safety.</li>
             <li><strong>Serial Protocol Integration Test (Linux PTY):</strong> Verified <code>P→PONG</code>, <code>D</code> polling, <code>M</code> driving, <code>NUDGE</code> recovery, and obstacle stops.</li>
-            <li><strong>Pending Physical Validation:</strong> End-to-end Pi 4 camera FPS, floor-track latency, and battery runtime are documented for live bench calibration.</li>
+            <li><strong>Pending Physical Validation:</strong> End-to-end Pi 4 camera FPS, floor-track latency, and battery runtime are marked <code>TO BE MEASURED ON PI 4</code> via <code>./scripts/bench_pi.sh</code>.</li>
           </ul>
         </div>
       </div>

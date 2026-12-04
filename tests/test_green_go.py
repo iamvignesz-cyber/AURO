@@ -26,7 +26,7 @@ import green_go  # noqa: E402
 import robot.serial_link as serial_link  # noqa: E402
 from robot.config import RobotConfig, load_config, validate_camera_source, validate_serial_port  # noqa: E402
 from robot.control import PidController  # noqa: E402
-from robot.hud import STATE  # noqa: E402
+from robot.hud import STATE, start_hud_server  # noqa: E402
 from robot.main import run_loop  # noqa: E402
 from robot.vision import VisionTracker  # noqa: E402
 
@@ -60,9 +60,12 @@ class VisionAndControlTests(unittest.TestCase):
         self.assertEqual(validate_camera_source("0"), 0)
         self.assertEqual(validate_camera_source("/dev/video0"), "/dev/video0")
         self.assertEqual(validate_camera_source("http://127.0.0.1:8080/mjpg"), "http://127.0.0.1:8080/mjpg")
-        for bad_cam in ("", "99", "../evil.avi", "http://evil.example/cam"):
+        for bad_cam in ("", "99", "../evil.avi", "http://evil.example/cam", "http://127.0.0.1:8080/?q=1", "/dev/video0;id"):
             with self.assertRaises(ValueError):
                 validate_camera_source(bad_cam)
+
+        with self.assertRaises(ValueError):
+            start_hud_server(8080, host="0.0.0.0", token=None)  # noqa: S104
 
         self.assertEqual(validate_serial_port("auto"), "auto")
         self.assertEqual(validate_serial_port("/dev/ttyACM0"), "/dev/ttyACM0")
@@ -119,6 +122,13 @@ class VisionAndControlTests(unittest.TestCase):
         found, err, _ = green_go.find_tape(frame)
         self.assertTrue(found)
         self.assertLess(abs(err), 3.0)
+
+        tracker = VisionTracker()
+        found_nomask, err_nomask, mask_none, conf_nomask = tracker.detect(frame, copy_full_mask=False)
+        self.assertTrue(found_nomask)
+        self.assertIsNone(mask_none)
+        self.assertLess(abs(err_nomask), 3.0)
+        self.assertGreater(conf_nomask, 0.7)
 
     def test_find_tape_partial_band_and_dummy_uno(self) -> None:
         frame = make_tape_frame(None)
@@ -223,7 +233,12 @@ class VisionAndControlTests(unittest.TestCase):
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/?token={test_tok}", timeout=3) as resp:  # noqa: S310
                 self.assertEqual(resp.status, 200)
+                self.assertIn("style-src 'self'", resp.headers.get("Content-Security-Policy", ""))
                 self.assertIn("/stream", resp.read().decode("utf-8"))
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/hud.css?token={test_tok}", timeout=3) as resp:  # noqa: S310
+                self.assertEqual(resp.status, 200)
+                self.assertIn("max-width:960px", resp.read().decode("utf-8"))
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/stream?token={test_tok}", timeout=3) as resp:  # noqa: S310
                 chunk = resp.read(4096)

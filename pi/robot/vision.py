@@ -24,15 +24,15 @@ def band_cx(
     num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(band, connectivity=8)
     if num_labels <= 1:
         return None, 0
-    best_label = -1
-    best_area = 0
-    for lbl in range(1, num_labels):
-        area = int(stats[lbl, cv2.CC_STAT_AREA])
-        if area >= min_area and area > best_area:
-            best_area = area
-            best_label = lbl
-    if best_label < 0:
+    if num_labels == 2:
+        area = int(stats[1, cv2.CC_STAT_AREA])
+        return (float(centroids[1][0]), area) if area >= min_area else (None, 0)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    rel_idx = int(np.argmax(areas))
+    best_area = int(areas[rel_idx])
+    if best_area < min_area:
         return None, 0
+    best_label = rel_idx + 1
     return float(centroids[best_label][0]), best_area
 
 
@@ -56,7 +56,7 @@ class VisionTracker:
         self._full_mask = np.zeros((self.cfg.height, self.cfg.width), dtype=np.uint8)
 
     def detect(
-        self, frame: NDArray[np.uint8] | None
+        self, frame: NDArray[np.uint8] | None, copy_full_mask: bool = True
     ) -> tuple[bool, float, NDArray[np.uint8] | None, float]:
         """Return (found, error_px, full_mask, confidence) using ROI-only processing."""
         if frame is None or frame.size == 0:
@@ -73,10 +73,14 @@ class VisionTracker:
         cv2.morphologyEx(self._mask_roi, cv2.MORPH_OPEN, self._kernel, dst=self._morph_tmp)
         cv2.morphologyEx(self._morph_tmp, cv2.MORPH_CLOSE, self._kernel, dst=self._mask_roi, iterations=2)
 
-        self._full_mask[self.roi_top : self.roi_bot, :] = self._mask_roi
+        out_mask: NDArray[np.uint8] | None = None
+        if copy_full_mask:
+            self._full_mask[self.roi_top : self.roi_bot, :] = self._mask_roi
+            out_mask = self._full_mask
+
         roi_nz = cv2.countNonZero(self._mask_roi)
         if roi_nz < self.cfg.min_pixels:
-            return False, 0.0, self._full_mask, 0.0
+            return False, 0.0, out_mask, 0.0
 
         near_rel_top = self.cfg.near_top - self.roi_top
         near_rel_bot = self.cfg.near_bot - self.roi_top
@@ -86,7 +90,7 @@ class VisionTracker:
         near_cx, near_area = band_cx(self._mask_roi, near_rel_top, near_rel_bot, self.cfg.band_min_area)
         far_cx, far_area = band_cx(self._mask_roi, far_rel_top, far_rel_bot, self.cfg.band_min_area)
         if near_cx is None and far_cx is None:
-            return False, 0.0, self._full_mask, 0.0
+            return False, 0.0, out_mask, 0.0
 
         both_bands = near_cx is not None and far_cx is not None
         if near_cx is None:
@@ -99,7 +103,7 @@ class VisionTracker:
         err = 0.6 * (near_cx - half_w) + 0.4 * (far_cx - half_w) - self.cfg.center_offset
         dominance = min(1.0, (near_area + far_area) / max(1.0, float(roi_nz)))
         confidence = round(max(0.0, min(1.0, dominance * (1.0 if both_bands else 0.65))), 2)
-        return True, float(err), self._full_mask, confidence
+        return True, float(err), out_mask, confidence
 
 
 _SHARED_TRACKER = VisionTracker(_DEFAULT_CFG)

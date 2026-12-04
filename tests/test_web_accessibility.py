@@ -105,16 +105,33 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
         hdrs = {h["key"]: h["value"] for block in vercel_cfg["headers"] for h in block["headers"]}
         self.assertIn("Content-Security-Policy", hdrs)
+        self.assertNotIn("unsafe-inline", hdrs["Content-Security-Policy"])
+        self.assertIn("form-action 'none'", hdrs["Content-Security-Policy"])
+        self.assertIn("Strict-Transport-Security", hdrs)
+        self.assertEqual(hdrs["Cross-Origin-Opener-Policy"], "same-origin")
+        self.assertEqual(hdrs["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
         self.assertEqual(hdrs["X-Frame-Options"], "DENY")
         self.assertEqual(hdrs["Permissions-Policy"], "camera=(self)")
 
         nginx_conf = (WEB_DIR / "nginx.conf").read_text(encoding="utf-8")
         self.assertIn("Content-Security-Policy", nginx_conf)
+        self.assertNotIn("unsafe-inline", nginx_conf)
+        self.assertIn("Strict-Transport-Security", nginx_conf)
+        self.assertIn("server_tokens off;", nginx_conf)
         self.assertIn("gzip on", nginx_conf)
 
-        # Ensure script sources only local JS
-        self.assertEqual(re.findall(r'<script\s+src="([^"]+)"', (WEB_DIR / "index.html").read_text(encoding="utf-8")), ["app.js"])
+        # Ensure zero inline style="" attributes and script sources only local JS
+        html_raw = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("style=", html_raw)
+        self.assertEqual(re.findall(r'<script\s+src="([^"]+)"', html_raw), ["app.js"])
+
+        # Ensure CI least-privilege permissions, pip-audit gate, and single-branch Dependabot config
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("permissions:", ci_yml)
+        self.assertIn("pip-audit", ci_yml)
+        dependabot_yml = (REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+        self.assertIn("open-pull-requests-limit: 0", dependabot_yml)
 
 
 if __name__ == "__main__":

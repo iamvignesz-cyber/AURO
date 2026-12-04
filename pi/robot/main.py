@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 
 from robot.config import RobotConfig, load_config, validate_camera_source
 from robot.control import PidController, ramp_pwm, step_fsm
-from robot.hud import STATE, start_hud_server
+from robot.hud import HudHandler, start_hud_server, update_state
 from robot.serial_link import DummyUno, Uno
 from robot.vision import VisionTracker
 
@@ -56,6 +56,15 @@ class Cam:
             if self.frame is None:
                 return None, 0.0
             return self.frame.copy(), self.stamp
+
+    def read_if_new(self, last_stamp: float) -> tuple[NDArray[np.uint8] | None, float, bool]:
+        """Return (frame_ref, stamp, is_new) without copying when no new frame has arrived."""
+        with self.lock:
+            if self.frame is None:
+                return None, 0.0, False
+            if self.stamp == last_stamp:
+                return self.frame, self.stamp, False
+            return self.frame, self.stamp, True
 
     def close(self) -> None:
         """Stop capture thread and release camera handle."""
@@ -104,18 +113,28 @@ def run_loop(
     last_tag = ""
     iters = 0
 
+    read_if_new = getattr(cam, "read_if_new", None)
+    last_good_stamp = 0.0
     while max_iterations is None or iters < max_iterations:
         iters += 1
         now = time.time()
-        frame, stamp = cam.read()
+        if read_if_new is not None:
+            frame, stamp, _is_new = read_if_new(last_stamp)
+        else:
+            frame, stamp = cam.read()
+        if frame is not None and stamp > 0.0:
+            last_good_stamp = stamp
         if now - t_poll > 0.12:
             uno.poll()
             t_poll = now
+        update_fields: dict[str, Any] = {
+            "dist": uno.dist,
+            "fault": uno.fault_state,
+            "connected": uno.connected,
+        }
         if frame is not None:
-            STATE["frame"] = frame
-        STATE["dist"] = uno.dist
-        STATE["fault"] = uno.fault_state
-        STATE["connected"] = uno.connected
+            update_fields["frame"] = frame
+        update_state(**update_fields)
 
         if not uno.connected:
             prev_l = prev_r = 0
@@ -130,7 +149,7 @@ def run_loop(
             mode = "GO"
             pid.reset()
             status = f"ARDUINO {uno.fault_state} - LATCHED STOP"
-        elif frame is None or now - stamp > cfg.frame_timeout_s:
+        elif frame is None or now - last_good_stamp > cfg.frame_timeout_s:
             uno.stop()
             prev_l = prev_r = 0
             green_count = 0
@@ -150,8 +169,8 @@ def run_loop(
         else:
             dt = 0.033 if last_stamp == 0.0 else (stamp - last_stamp)
             last_stamp = stamp
-            found, err, mask, conf = tracker.detect(frame)
-            STATE["mask"], STATE["err"], STATE["confidence"] = mask, err, conf
+            found, err, mask, conf = tracker.detect(frame, copy_full_mask=HudHandler.has_active_streams())
+            update_state(mask=mask, err=err, confidence=conf)
 
             if found:
                 green_count += 1
@@ -162,8 +181,7 @@ def run_loop(
                     uno.stop()
                     prev_l = prev_r = 0
                     status = f"LINE GAP ({miss_streak}/{cfg.line_loss_grace_frames}) - HOLD"
-                    STATE["status"] = status
-                    STATE["pwm_l"], STATE["pwm_r"] = 0, 0
+                    update_state(status=status, pwm_l=0, pwm_r=0)
                     time.sleep(0.01)
                     continue
                 green_count = 0
@@ -187,16 +205,15 @@ def run_loop(
                     prev_l = ramp_pwm(prev_l, action[1], cfg.max_pwm_step, cfg.min_pwm, cfg.max_pwm)
                     prev_r = ramp_pwm(prev_r, action[2], cfg.max_pwm_step, cfg.min_pwm, cfg.max_pwm)
                     uno.move(prev_l, prev_r, action[3])
-            STATE["pwm_l"], STATE["pwm_r"] = prev_l, prev_r
+            update_state(pwm_l=prev_l, pwm_r=prev_r)
 
             if extra_sleep > 0.0:
-                STATE["status"] = status
+                update_state(status=status)
                 LOG.info("%s  dist=%dcm", status, uno.dist)
                 time.sleep(extra_sleep)
                 continue
 
-        STATE["pwm_l"], STATE["pwm_r"] = prev_l, prev_r
-        STATE["status"] = status
+        update_state(pwm_l=prev_l, pwm_r=prev_r, status=status)
         tag = status.split(" error=")[0]
         if tag != last_tag or now - t_print > 0.3:
             LOG.info("%s  dist=%dcm", status, uno.dist)

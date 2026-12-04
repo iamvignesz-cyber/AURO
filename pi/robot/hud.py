@@ -48,9 +48,25 @@ STATE: HudState = {
     "connected": False,
 }
 
+_STATE_LOCK = threading.RLock()
 _JPEG_CACHE_LOCK = threading.Lock()
 _LAST_JPEG: bytes | None = None
 _LAST_JPEG_TS: float = 0.0
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def update_state(**fields: Any) -> None:
+    """Thread-safe partial update of shared HUD telemetry STATE."""
+    with _STATE_LOCK:
+        for key, value in fields.items():
+            if key in STATE:
+                STATE[key] = value  # type: ignore[literal-required]
+
+
+def snapshot_state() -> HudState:
+    """Return a consistent snapshot of shared HUD telemetry STATE."""
+    with _STATE_LOCK:
+        return dict(STATE)  # type: ignore[return-value]
 
 
 def render_hud_jpeg(
@@ -60,7 +76,8 @@ def render_hud_jpeg(
 ) -> bytes | None:
     """Compose side-by-side camera + green mask HUD image and encode as JPEG bytes."""
     global _LAST_JPEG, _LAST_JPEG_TS
-    f = state["frame"]
+    snap = snapshot_state() if state is STATE else state
+    f = snap["frame"]
     if f is None:
         return None
     now = time.monotonic()
@@ -72,13 +89,13 @@ def render_hud_jpeg(
     cv2.line(left, (cfg.width // 2, 0), (cfg.width // 2, cfg.height), (255, 255, 0), 1)
     for y in (cfg.far_top, cfg.near_top, cfg.near_bot - 1):
         cv2.line(left, (0, y), (cfg.width, y), (0, 200, 255), 1)
-    m = state["mask"]
+    m = snap["mask"]
     right = cv2.cvtColor(cv2.resize(m, (cfg.width, cfg.height)), cv2.COLOR_GRAY2BGR) if m is not None else np.zeros_like(left)
     img = np.hstack([left, right])
-    cv2.putText(img, state["status"][:58], (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
+    cv2.putText(img, snap["status"][:58], (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
     cv2.putText(
         img,
-        f"err={state['err']:+.0f}px  conf={state['confidence']:.2f}  dist={state['dist']}cm  {state['fault']}",
+        f"err={snap['err']:+.0f}px  conf={snap['confidence']:.2f}  dist={snap['dist']}cm  {snap['fault']}",
         (4, cfg.height - 8),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.44,
@@ -111,9 +128,20 @@ class HudHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
+    @classmethod
+    def has_active_streams(cls) -> bool:
+        """Return True when at least one /stream client is connected."""
+        with cls._conn_lock:
+            return cls._active_streams > 0
+
     def _send_common_headers(self) -> None:
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+        )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
 
@@ -122,6 +150,9 @@ class HudHandler(BaseHTTPRequestHandler):
             return True
         hdr = self.headers.get("Authorization", "")
         if hdr.startswith("Bearer ") and hmac.compare_digest(hdr[7:], self.auth_token):
+            return True
+        x_tok = self.headers.get("X-HUD-Token", "")
+        if x_tok and hmac.compare_digest(x_tok, self.auth_token):
             return True
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         tok = q.get("token", [""])[0]
@@ -189,16 +220,17 @@ class HudHandler(BaseHTTPRequestHandler):
                     with self._conn_lock:
                         type(self)._active_streams = max(0, type(self)._active_streams - 1)
             elif path == "/status.json":
+                snap = snapshot_state()
                 payload = json.dumps(
                     {
-                        "status": STATE["status"],
-                        "err": round(STATE["err"], 2),
-                        "confidence": STATE["confidence"],
-                        "dist_cm": STATE["dist"],
-                        "fault": STATE["fault"],
-                        "pwm_l": STATE["pwm_l"],
-                        "pwm_r": STATE["pwm_r"],
-                        "connected": STATE["connected"],
+                        "status": snap["status"],
+                        "err": round(snap["err"], 2),
+                        "confidence": snap["confidence"],
+                        "dist_cm": snap["dist"],
+                        "fault": snap["fault"],
+                        "pwm_l": snap["pwm_l"],
+                        "pwm_r": snap["pwm_r"],
+                        "connected": snap["connected"],
                     }
                 ).encode("utf-8")
                 self.send_response(200)
@@ -206,11 +238,22 @@ class HudHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(payload)
+            elif path == "/hud.css":
+                css = (
+                    b"body{background:#111;color:#eee;text-align:center;font-family:sans-serif;margin:1rem}"
+                    b"img{width:95%;max-width:960px;border:1px solid #334;border-radius:8px}"
+                )
+                self.send_response(200)
+                self._send_common_headers()
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(css)
             elif path in ("/", "/index.html"):
                 page = (
-                    b"<!doctype html><html lang='en'><body style='background:#111;color:#eee;text-align:center;font-family:sans-serif'>"
+                    b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+                    b"<title>4WD Robot HUD</title><link rel='stylesheet' href='/hud.css'></head><body>"
                     b"<h3>4WD Green Line Robot - Read-Only Live HUD (camera | green mask)</h3>"
-                    b"<img src='/stream' alt='Live robot camera and green HSV mask' style='width:95%;max-width:960px'></body></html>"
+                    b"<img src='/stream' alt='Live robot camera and green HSV mask'></body></html>"
                 )
                 self.send_response(200)
                 self._send_common_headers()
@@ -228,10 +271,14 @@ class HudHandler(BaseHTTPRequestHandler):
 
 
 def start_hud_server(port: int, host: str = _CFG.web_host, token: str | None = None) -> ThreadingHTTPServer:
-    """Start daemon HTTP server for read-only live HUD diagnostics."""
+    """Start daemon HTTP server for read-only live HUD diagnostics (fails closed if exposed without token)."""
+    if host not in _LOOPBACK_HOSTS and not token:
+        raise ValueError(
+            f"Refusing unauthenticated non-loopback HUD bind on {host!r}; supply --hud-token or HUD_TOKEN."
+        )
     HudHandler.auth_token = token
     ThreadingHTTPServer.daemon_threads = True
     srv = ThreadingHTTPServer((host, port), HudHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    LOG.info("Live HUD server listening at http://%s:%d", host, port)
+    LOG.info("Live HUD server listening at http://%s:%d (auth=%s)", host, port, "enabled" if token else "loopback")
     return srv

@@ -124,8 +124,12 @@ def validate_camera_source(camera: str) -> int | str:
             raise ValueError("Camera index must be 0..16")
         return idx
     if cleaned.startswith(("http://127.0.0.1", "http://localhost")):
+        if any(ch in cleaned for ch in ("@", "?", "#", " ")):
+            raise ValueError(f"Unsafe query/credential characters in camera URL: {camera!r}")
         return cleaned
     if cleaned.startswith("/dev/v4l/") or cleaned.startswith("/dev/video"):
+        if ".." in cleaned or any(ch in cleaned for ch in (" ", ";", "&", "|", "$")):
+            raise ValueError(f"Unsafe characters in V4L2 device path: {camera!r}")
         return cleaned
     p = pathlib.Path(cleaned)
     if p.suffix.lower() in {".avi", ".mp4", ".mkv", ".mjpg"} and ".." not in p.parts:

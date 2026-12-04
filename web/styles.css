@@ -205,6 +205,11 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
 .pin-table th, .pin-table td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; }
 .pin-table th { color: var(--muted); font-weight: 600; }
 
+.btn-group { display: flex; gap: 0.45rem; flex-wrap: wrap; }
+.is-hidden { display: none; }
+.comparison-card { margin-top: 1.25rem; overflow-x: auto; }
+.bench-intro { margin-bottom: 0.75rem; }
+
 .bar-row { margin-bottom: 0.8rem; font-size: 0.84rem; }
 .bar-row span { display: block; margin-bottom: 0.25rem; color: var(--muted); }
 .bar { background: #0b1018; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
@@ -212,6 +217,9 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
   background: linear-gradient(90deg, #059669, #34d399);
   color: #04120c; font-weight: 700; font-size: 0.78rem; padding: 0.22rem 0.55rem;
 }
+.bar-fill-99 { width: 99%; }
+.bar-fill-98 { width: 98%; }
+.bar-fill-97 { width: 97%; }
 
 .footer {
   border-top: 1px solid var(--border); padding: 1.5rem 0 2.5rem;
