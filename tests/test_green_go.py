@@ -1,0 +1,120 @@
+"""Automated tests for vision tracking, PWM clamping, live HUD rendering, and control flow."""
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import cv2
+import numpy as np
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "pi"))
+
+import green_go  # noqa: E402
+
+
+def make_tape_frame(tape_cx=None):
+    """Build a synthetic 320x240 BGR frame with optional vertical green tape."""
+    frame = np.full((green_go.H, green_go.W, 3), 235, dtype=np.uint8)
+    if tape_cx is not None:
+        x0 = max(0, int(tape_cx - 14))
+        x1 = min(green_go.W, int(tape_cx + 14))
+        frame[:, x0:x1] = (40, 200, 40)
+    return frame
+
+
+class VisionAndControlTests(unittest.TestCase):
+    def test_clamp_pwm_deadzone_and_limits(self):
+        self.assertEqual(green_go.clamp_pwm(0), 0)
+        self.assertEqual(green_go.clamp_pwm(45), green_go.MIN_PWM)
+        self.assertEqual(green_go.clamp_pwm(-45), -green_go.MIN_PWM)
+        self.assertEqual(green_go.clamp_pwm(180), 180)
+        self.assertEqual(green_go.clamp_pwm(999), 255)
+        self.assertEqual(green_go.clamp_pwm(-999), -255)
+
+    def test_find_tape_blank_and_aligned_and_shifted(self):
+        found_blank, err_blank, _ = green_go.find_tape(make_tape_frame(None))
+        self.assertFalse(found_blank)
+        self.assertEqual(err_blank, 0.0)
+
+        found_center, err_center, _ = green_go.find_tape(make_tape_frame(green_go.W // 2))
+        self.assertTrue(found_center)
+        self.assertLess(abs(err_center), 2.0)
+
+        found_right, err_right, _ = green_go.find_tape(make_tape_frame(green_go.W // 2 + 75))
+        self.assertTrue(found_right)
+        self.assertGreater(err_right, 65.0)
+
+        found_left, err_left, _ = green_go.find_tape(make_tape_frame(green_go.W // 2 - 75))
+        self.assertTrue(found_left)
+        self.assertLess(err_left, -65.0)
+
+    def test_render_and_mjpeg_http_server(self):
+        frame = make_tape_frame(green_go.W // 2)
+        found, err, mask = green_go.find_tape(frame)
+        self.assertTrue(found)
+
+        green_go.STATE.update(
+            {
+                "frame": frame,
+                "mask": mask,
+                "err": err,
+                "status": "ON TAPE - FORWARD error=+0",
+                "dist": 85,
+            }
+        )
+        jpg = green_go.render()
+        self.assertIsNotNone(jpg)
+        self.assertTrue(jpg.startswith(b"\xff\xd8"))
+
+        ThreadingHTTPServer.daemon_threads = True
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), green_go.Handler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as resp:
+                html = resp.read().decode("utf-8")
+                self.assertEqual(resp.status, 200)
+                self.assertIn("/stream", html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/stream", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                chunk = resp.read(4096)
+                self.assertIn(b"Content-Type: image/jpeg", chunk)
+                self.assertIn(b"\xff\xd8", chunk)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_cam_reads_video_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vid_path = pathlib.Path(tmpdir) / "test.avi"
+            fourcc = cv2.VideoWriter_fourcc(*"MJPG")
+            writer = cv2.VideoWriter(str(vid_path), fourcc, 15.0, (green_go.W, green_go.H))
+            self.assertTrue(writer.isOpened())
+            for _ in range(10):
+                writer.write(make_tape_frame(green_go.W // 2))
+            writer.release()
+
+            cam = green_go.Cam(str(vid_path))
+            try:
+                frame = None
+                for _ in range(40):
+                    frame, _ = cam.read()
+                    if frame is not None:
+                        break
+                    time.sleep(0.02)
+                self.assertIsNotNone(frame)
+                found, err, _ = green_go.find_tape(frame)
+                self.assertTrue(found)
+                self.assertLess(abs(err), 2.0)
+            finally:
+                cam.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

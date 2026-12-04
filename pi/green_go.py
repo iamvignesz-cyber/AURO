@@ -15,7 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 import numpy as np
-import serial
+
+try:
+    import serial
+except ImportError:  # Allow --dry-run vision tests without pyserial installed
+    serial = None
 
 # ---------------- SETTINGS ----------------
 GREEN_LO = np.array([35, 55, 45])     # check the mask in the live view, adjust if needed
@@ -46,7 +50,8 @@ STATE = {"frame": None, "mask": None, "err": 0.0, "status": "starting", "dist": 
 
 class Cam:
     def __init__(self, src):
-        self.cap = cv2.VideoCapture(src, cv2.CAP_V4L2) if isinstance(src, int) else cv2.VideoCapture(src)
+        use_v4l2 = isinstance(src, int) and sys.platform.startswith("linux")
+        self.cap = cv2.VideoCapture(src, cv2.CAP_V4L2) if use_v4l2 else cv2.VideoCapture(src)
         self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, W)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, H)
@@ -78,8 +83,18 @@ class Cam:
         self.cap.release()
 
 
+def clamp_pwm(v):
+    """Clamp motor PWM to [-255, 255] and enforce MIN_PWM deadzone for non-zero speeds."""
+    v = int(max(-255, min(255, v)))
+    if v == 0:
+        return 0
+    return v if abs(v) >= MIN_PWM else (MIN_PWM if v > 0 else -MIN_PWM)
+
+
 class Uno:
     def __init__(self, port="auto"):
+        if serial is None:
+            sys.exit("pyserial is not installed. Run: pip install -r pi/requirements.txt (or use --dry-run).")
         ports = sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*")) if port == "auto" else [port]
         if not ports:
             sys.exit("Arduino not found. Check the USB cable (or run with --dry-run for vision testing).")
@@ -91,13 +106,7 @@ class Uno:
         self.dist = 200
 
     def move(self, l, r, ms=CMD_MS):
-        def fix(v):
-            v = int(max(-255, min(255, v)))
-            if v == 0:
-                return 0
-            return v if abs(v) >= MIN_PWM else (MIN_PWM if v > 0 else -MIN_PWM)
-
-        self.ser.write(f"M,{fix(l)},{fix(r)},{int(ms)}\n".encode())
+        self.ser.write(f"M,{clamp_pwm(l)},{clamp_pwm(r)},{int(ms)}\n".encode())
 
     def stop(self):
         self.ser.write(b"S\n")

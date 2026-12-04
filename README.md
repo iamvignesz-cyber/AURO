@@ -90,6 +90,9 @@ VIT---CLASH-OF-COMMITS---META-MONKEY/
 │   └── motor_test/motor_test.ino    # Standalone 4WD motor & polarity verification sketch
 ├── docs/
 │   └── images/                      # Hardware build photos
+├── tests/
+│   └── test_green_go.py             # Vision, PWM, and live MJPEG HUD unit tests
+├── .github/workflows/ci.yml         # Automated CI checks on push & PR
 ├── .gitignore
 └── README.md
 ```
@@ -159,6 +162,12 @@ python3 pi/green_go.py --camera 0 --dry-run
 ### 4. Open Live View HUD
 
 Open `http://<pi-ip>:8080` in any browser on the same network to view the annotated camera feed (left) and green HSV mask (right).
+
+### 5. Run Automated Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ---
 
