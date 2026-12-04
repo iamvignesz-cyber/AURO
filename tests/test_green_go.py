@@ -130,8 +130,40 @@ class VisionAndControlTests(unittest.TestCase):
             uno.poll()
             self.assertEqual(uno.dist, 42)
             uno.close()
-            fake_ser.write.assert_any_call(b"S\n")
-            fake_ser.close.assert_called_once()
+        fake_ser.write.assert_any_call(b"S\n")
+        fake_ser.close.assert_called_once()
+
+    def test_find_tape_none_or_empty_and_step_fsm_transitions(self):
+        found_none, err_none, mask_none = green_go.find_tape(None)
+        self.assertFalse(found_none)
+        self.assertEqual(err_none, 0.0)
+        self.assertIsNone(mask_none)
+
+        mode, act, status, _ = green_go.step_fsm("GO", 1, 0.0, 0.0)
+        self.assertEqual((mode, act, status), ("GO", ("STOP",), "NO GREEN - STOPPED"))
+
+        mode, act, status, slp = green_go.step_fsm("GO", 2, 10.0, 0.0)
+        self.assertEqual(mode, "GO")
+        self.assertEqual(act[0], "MOVE")
+        self.assertIn("ON TAPE - FORWARD", status)
+        self.assertEqual(slp, 0.0)
+
+        mode, act, status, _ = green_go.step_fsm("GO", 3, 45.0, 0.0)
+        self.assertEqual((mode, act), ("RECENTRE", ("STOP",)))
+        self.assertIn("OFF CENTRE", status)
+
+        mode, act, status, slp = green_go.step_fsm("RECENTRE", 3, 45.0, 1.0)
+        self.assertEqual(mode, "RECENTRE")
+        self.assertEqual(act, ("MOVE", green_go.PIVOT_PWM, -green_go.PIVOT_PWM, 71))
+        self.assertIn("NUDGE", status)
+        self.assertGreater(slp, 0.35)
+
+        mode, act, status, _ = green_go.step_fsm("RECENTRE", 3, 10.0, 1.5)
+        self.assertEqual((mode, act), ("GO", None))
+        self.assertIn("CENTRED", status)
+
+        mode, act, status, _ = green_go.step_fsm("RECENTRE", 3, 45.0, 13.0)
+        self.assertEqual((mode, act, status), ("RECENTRE", ("STOP",), "CANNOT RECENTRE - STOPPED"))
 
     def test_cam_reads_video_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:

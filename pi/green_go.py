@@ -68,7 +68,7 @@ class Cam:
     def _run(self):
         while self.ok:
             r, f = self.cap.read()
-            if r:
+            if r and f is not None:
                 with self.lock:
                     self.frame, self.stamp = f, time.time()
             else:
@@ -129,6 +129,8 @@ class Uno:
     def close(self):
         try:
             self.stop()
+        except Exception:
+            pass
         finally:
             self.ser.close()
 
@@ -166,6 +168,8 @@ def band_cx(mask, top, bot):
 
 def find_tape(frame):
     """Return (found, error_px, mask). error > 0 means the tape is to the right."""
+    if frame is None or frame.size == 0:
+        return False, 0.0, None
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, GREEN_LO, GREEN_HI)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, MORPH_KERNEL)
@@ -269,6 +273,24 @@ def start_web(port, host="0.0.0.0"):
     print(f"Live view: http://{host}:{port}", flush=True)
 
 
+def step_fsm(mode, green_count, err, recentre_elapsed):
+    """Compute next (mode, action, status, extra_sleep_s) from current vision state."""
+    if green_count < 2:
+        return "GO", ("STOP",), "NO GREEN - STOPPED", 0.0
+    if mode == "GO":
+        if abs(err) > OUT_TOL:
+            return "RECENTRE", ("STOP",), f"OFF CENTRE error={err:+.0f} - STOP", 0.0
+        corr = STEER_GAIN * err
+        return "GO", ("MOVE", FORWARD_PWM + corr, FORWARD_PWM - corr, CMD_MS), f"ON TAPE - FORWARD error={err:+.0f}", 0.0
+    if abs(err) <= IN_TOL:
+        return "GO", None, f"CENTRED error={err:+.0f} - RESUMING", 0.0
+    if recentre_elapsed > RECENTRE_TIMEOUT_S:
+        return "RECENTRE", ("STOP",), "CANNOT RECENTRE - STOPPED", 0.0
+    d = 1 if err > 0 else -1
+    ms = int(min(100, 35 + 0.8 * abs(err)))
+    return "RECENTRE", ("MOVE", PIVOT_PWM * d, -PIVOT_PWM * d, ms), f"NUDGE error={err:+.0f} {'right' if d > 0 else 'left'}", ms / 1000.0 + SETTLE_S
+
+
 # ---------------- main ----------------
 def main():
     """Run vision tracking, Arduino serial control loop, and live HTTP HUD."""
@@ -324,37 +346,21 @@ def main():
                 found, err, mask = find_tape(frame)
                 STATE["mask"], STATE["err"] = mask, err
                 green_count = green_count + 1 if found else 0
-
-                if green_count < 2:
-                    uno.stop()
-                    mode = "GO"
-                    status = "NO GREEN - STOPPED"
-                elif mode == "GO":
-                    if abs(err) > OUT_TOL:
+                prev_mode = mode
+                recentre_elapsed = now - recentre_start
+                mode, action, status, extra_sleep = step_fsm(mode, green_count, err, recentre_elapsed)
+                if prev_mode == "GO" and mode == "RECENTRE":
+                    recentre_start = now
+                if action is not None:
+                    if action[0] == "STOP":
                         uno.stop()
-                        mode = "RECENTRE"
-                        recentre_start = now
-                        status = f"OFF CENTRE error={err:+.0f} - STOP"
                     else:
-                        corr = STEER_GAIN * err
-                        uno.move(FORWARD_PWM + corr, FORWARD_PWM - corr)
-                        status = f"ON TAPE - FORWARD error={err:+.0f}"
-                else:  # RECENTRE: tiny nudges, then look again
-                    if abs(err) <= IN_TOL:
-                        mode = "GO"
-                        status = f"CENTRED error={err:+.0f} - RESUMING"
-                    elif now - recentre_start > RECENTRE_TIMEOUT_S:
-                        uno.stop()
-                        status = "CANNOT RECENTRE - STOPPED"
-                    else:
-                        d = 1 if err > 0 else -1          # tape right -> turn right
-                        ms = int(min(100, 35 + 0.8 * abs(err)))
-                        uno.move(PIVOT_PWM * d, -PIVOT_PWM * d, ms)
-                        status = f"NUDGE error={err:+.0f} {'right' if d > 0 else 'left'}"
-                        STATE["status"] = status
-                        print(f"{status}  dist={uno.dist}cm", flush=True)
-                        time.sleep(ms / 1000 + SETTLE_S)
-                        continue
+                        uno.move(action[1], action[2], action[3])
+                if extra_sleep > 0.0:
+                    STATE["status"] = status
+                    print(f"{status}  dist={uno.dist}cm", flush=True)
+                    time.sleep(extra_sleep)
+                    continue
 
             STATE["status"] = status
             tag = status.split(" error=")[0]
