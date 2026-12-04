@@ -43,12 +43,15 @@ STOP_CM = 20
 CMD_MS = 200
 FRAME_TIMEOUT_S = 0.5
 WEB_PORT = 8080
+MORPH_KERNEL = np.ones((3, 3), np.uint8)
 # ------------------------------------------
 
 STATE = {"frame": None, "mask": None, "err": 0.0, "status": "starting", "dist": 0}
 
 
 class Cam:
+    """Threaded OpenCV camera reader keeping only the latest captured frame."""
+
     def __init__(self, src):
         use_v4l2 = isinstance(src, int) and sys.platform.startswith("linux")
         self.cap = cv2.VideoCapture(src, cv2.CAP_V4L2) if use_v4l2 else cv2.VideoCapture(src)
@@ -92,6 +95,8 @@ def clamp_pwm(v):
 
 
 class Uno:
+    """115200-baud USB serial client for the Arduino Uno motor & ultrasonic slave."""
+
     def __init__(self, port="auto"):
         if serial is None:
             sys.exit("pyserial is not installed. Run: pip install -r pi/requirements.txt (or use --dry-run).")
@@ -149,6 +154,7 @@ class DummyUno:
 
 
 def band_cx(mask, top, bot):
+    """Return horizontal midpoint (px) of green tape in mask[top:bot], or None."""
     m = mask[top:bot, :]
     if cv2.countNonZero(m) < BAND_MIN:
         return None
@@ -162,9 +168,8 @@ def find_tape(frame):
     """Return (found, error_px, mask). error > 0 means the tape is to the right."""
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, GREEN_LO, GREEN_HI)
-    k = np.ones((3, 3), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=2)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, MORPH_KERNEL)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, MORPH_KERNEL, iterations=2)
     if cv2.countNonZero(mask[FAR_TOP:NEAR_BOT, :]) < MIN_PIXELS:
         return False, 0.0, mask
     near = band_cx(mask, NEAR_TOP, NEAR_BOT)
@@ -181,6 +186,7 @@ def find_tape(frame):
 
 # ---------------- live view ----------------
 def render():
+    """Compose side-by-side camera + green mask HUD image and encode as JPEG bytes."""
     f = STATE["frame"]
     if f is None:
         return None
@@ -206,12 +212,19 @@ def render():
 
 
 class Handler(BaseHTTPRequestHandler):
+    """HTTP server handler for the live HUD page (/) and MJPEG stream (/stream)."""
+
     def log_message(self, *a):
         pass
+
+    def _send_common_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
 
     def do_GET(self):
         if self.path.startswith("/stream"):
             self.send_response(200)
+            self._send_common_headers()
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
             self.end_headers()
             try:
@@ -229,30 +242,40 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(0.1)
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
-        else:
+        elif self.path in ("/", "/index.html"):
             page = (
                 b"<html><body style='background:#111;color:#eee;text-align:center;font-family:sans-serif'>"
                 b"<h3>4WD Green Line Robot - Live View (camera | green mask)</h3>"
-                b"<img src='/stream' style='width:95%;max-width:960px'></body></html>"
+                b"<img src='/stream' alt='Live robot camera and green HSV mask' style='width:95%;max-width:960px'></body></html>"
             )
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self._send_common_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write(page)
+        else:
+            self.send_response(404)
+            self._send_common_headers()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Not found")
 
 
-def start_web(port):
+def start_web(port, host="0.0.0.0"):
+    """Start daemon HTTP server for live HUD diagnostics."""
     ThreadingHTTPServer.daemon_threads = True
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"Live view: http://<pi-ip>:{port}", flush=True)
+    print(f"Live view: http://{host}:{port}", flush=True)
 
 
 # ---------------- main ----------------
 def main():
+    """Run vision tracking, Arduino serial control loop, and live HTTP HUD."""
     ap = argparse.ArgumentParser(description="4WD Green Line Follower Robot controller")
     ap.add_argument("--camera", default="0", help="Camera index or V4L2 device path (default: 0)")
     ap.add_argument("--port", default="auto", help="Arduino serial port or 'auto'")
+    ap.add_argument("--host", default="0.0.0.0", help="HTTP HUD bind host (default: 0.0.0.0)")
     ap.add_argument("--web", type=int, default=WEB_PORT, help="MJPEG live-view HTTP port (default: 8080)")
     ap.add_argument("--dry-run", action="store_true", help="Run vision + live view without an Arduino connected")
     a = ap.parse_args()
@@ -264,7 +287,7 @@ def main():
     except SystemExit:
         uno.close()
         raise
-    start_web(a.web)
+    start_web(a.web, host=a.host)
     print("Running. Ctrl+C to stop.", flush=True)
     mode, recentre_start = "GO", 0.0
     green_count, last_stamp = 0, 0.0

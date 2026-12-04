@@ -4,9 +4,12 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -102,9 +105,33 @@ class VisionAndControlTests(unittest.TestCase):
                 chunk = resp.read(4096)
                 self.assertIn(b"Content-Type: image/jpeg", chunk)
                 self.assertIn(b"\xff\xd8", chunk)
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/unknown", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_uno_serial_protocol_with_mock(self):
+        fake_ser = mock.MagicMock()
+        fake_ser.readline.return_value = b"PONG\n"
+        fake_ser.in_waiting = 16
+        fake_ser.read.return_value = b"D,42\r\n"
+
+        fake_serial_mod = types.SimpleNamespace(Serial=mock.MagicMock(return_value=fake_ser))
+
+        with mock.patch.object(green_go, "serial", fake_serial_mod), \
+             mock.patch.object(green_go.time, "sleep", return_value=None):
+            uno = green_go.Uno(port="/dev/ttyACM0")
+            fake_ser.write.assert_any_call(b"P\n")
+            uno.move(40, 260, 150)
+            fake_ser.write.assert_any_call(b"M,130,255,150\n")
+            uno.poll()
+            self.assertEqual(uno.dist, 42)
+            uno.close()
+            fake_ser.write.assert_any_call(b"S\n")
+            fake_ser.close.assert_called_once()
 
     def test_cam_reads_video_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:
