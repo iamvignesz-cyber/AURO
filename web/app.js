@@ -18,39 +18,14 @@ document.querySelectorAll("[data-seek]").forEach((btn) => {
   });
 });
 
-// Real-World Scenario Presets
-const PRESETS = {
-  forward: { offset: 12, curve: 18, dist: 85, visible: true },
-  drift: { offset: 72, curve: 35, dist: 85, visible: true },
-  obstacle: { offset: 0, curve: 0, dist: 12, visible: true },
-  lost: { offset: 0, curve: 0, dist: 85, visible: false },
-};
-document.querySelectorAll("[data-preset]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const p = PRESETS[btn.getAttribute("data-preset")];
-    if (!p) return;
-    if (webcamStream) stopWebcam();
-    if (sweepTimer) {
-      clearInterval(sweepTimer);
-      sweepTimer = null;
-      autoBtn.textContent = "Auto-Drive Sweep";
-    }
-    fsmMode = "GO";
-    offsetEl.value = p.offset;
-    curveEl.value = p.curve;
-    distEl.value = p.dist;
-    presentEl.checked = p.visible;
-    updateSyntheticSim();
-  });
-});
-
-// Interactive green_go.py Vision + Arduino FSM Simulator (Synthetic + Real Laptop Webcam)
+// Client-Side Browser Simulator (mirrors pi/green_go.py & robot_slave.ino safety latch)
 const offsetEl = document.getElementById("tapeOffset");
 const curveEl = document.getElementById("tapeCurve");
 const distEl = document.getElementById("obstacleDist");
 const presentEl = document.getElementById("tapePresent");
 const autoBtn = document.getElementById("autoDemoBtn");
 const webcamBtn = document.getElementById("webcamBtn");
+const resetFaultBtn = document.getElementById("resetFaultBtn");
 const webcamVideo = document.getElementById("webcamFeed");
 
 const offsetOut = document.getElementById("offsetReadout");
@@ -58,7 +33,9 @@ const curveOut = document.getElementById("curveReadout");
 const distOut = document.getElementById("distReadout");
 
 const simErr = document.getElementById("simErr");
+const simConf = document.getElementById("simConf");
 const simState = document.getElementById("simState");
+const simFault = document.getElementById("simFault");
 const simSerial = document.getElementById("simSerial");
 const simPwm = document.getElementById("simPwm");
 
@@ -67,18 +44,28 @@ const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
 const W = 320, H = 240;
 const NEAR_TOP = 170, NEAR_BOT = 240, FAR_TOP = 90, FAR_BOT = 170;
-const MIN_PIXELS = 300, BAND_MIN = 60;
-const OUT_TOL = 30, IN_TOL = 15, FORWARD_PWM = 150, STEER_GAIN = 0.12, PIVOT_PWM = 135, MIN_PWM = 130, STOP_CM = 20;
+const MIN_PIXELS = 300, BAND_MIN = 80;
+const OUT_TOL = 30, IN_TOL = 15, FORWARD_PWM = 150, MAX_PWM = 175, STEER_GAIN = 0.28, PIVOT_PWM = 135, MIN_PWM = 130, STOP_CM = 20;
 
 let webcamStream = null;
 let webcamRaf = null;
 let sweepTimer = null;
 let fsmMode = "GO";
+let latchedFault = "OK";
+let prevL = 0, prevR = 0;
 
 function clampPwm(v) {
-  v = Math.max(-255, Math.min(255, Math.round(v)));
+  v = Math.max(-MAX_PWM, Math.min(MAX_PWM, Math.round(v)));
   if (v === 0) return 0;
   return Math.abs(v) >= MIN_PWM ? v : (v > 0 ? MIN_PWM : -MIN_PWM);
+}
+
+function rampPwm(prev, target, maxStep = 40) {
+  if (target === 0) return 0;
+  if (prev !== 0 && (prev > 0) !== (target > 0)) return 0;
+  const delta = target - prev;
+  if (Math.abs(delta) <= maxStep) return clampPwm(target);
+  return clampPwm(prev + (delta > 0 ? maxStep : -maxStep));
 }
 
 function rgbToOpenCvHsv(r, g, b) {
@@ -94,9 +81,10 @@ function rgbToOpenCvHsv(r, g, b) {
   if (h < 0) h += 360;
   const s = max === 0 ? 0 : (d / max) * 255;
   const v = max * 255;
-  return [h / 2, s, v]; // OpenCV H: 0..180, S: 0..255, V: 0..255
+  return [h / 2, s, v];
 }
 
+// Connected-segment largest-run centroid per row band (mirrors connectedComponentsWithStats intent)
 function bandCx(mask, top, bot) {
   let nz = 0;
   const colSums = new Uint16Array(W);
@@ -109,17 +97,29 @@ function bandCx(mask, top, bot) {
       }
     }
   }
-  if (nz < BAND_MIN) return null;
-  const thresh = (bot - top) * 0.3;
-  const cols = [];
-  for (let x = 0; x < W; x++) {
-    if (colSums[x] > thresh) cols.push(x);
+  if (nz < BAND_MIN) return [null, 0];
+  const thresh = (bot - top) * 0.25;
+  let bestStart = -1, bestEnd = -1, bestScore = 0;
+  let curStart = -1, curScore = 0;
+  for (let x = 0; x <= W; x++) {
+    if (x < W && colSums[x] > thresh) {
+      if (curStart === -1) curStart = x;
+      curScore += colSums[x];
+    } else if (curStart !== -1) {
+      if (curScore > bestScore && (x - curStart) >= 6) {
+        bestScore = curScore;
+        bestStart = curStart;
+        bestEnd = x - 1;
+      }
+      curStart = -1;
+      curScore = 0;
+    }
   }
-  if (cols.length < 8) return null;
-  return (cols[0] + cols[cols.length - 1]) / 2.0;
+  if (bestStart === -1) return [null, 0];
+  return [(bestStart + bestEnd) / 2.0, bestScore];
 }
 
-function applyFsmAndHud(found, err, dist) {
+function applyFsmAndHud(found, err, dist, conf) {
   ctx.strokeStyle = "rgba(0, 200, 255, 0.85)";
   ctx.lineWidth = 1;
   [FAR_TOP, NEAR_TOP, NEAR_BOT - 1].forEach((y) => {
@@ -128,65 +128,75 @@ function applyFsmAndHud(found, err, dist) {
   ctx.strokeStyle = "rgba(255, 255, 0, 0.85)";
   ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
 
-  let status, serialCmd, lPwm = 0, rPwm = 0, cls = "ok";
   if (dist < STOP_CM) {
+    latchedFault = "FAULT_OBSTACLE";
+  }
+
+  let status, serialCmd, cls = "ok";
+  if (latchedFault !== "OK") {
     fsmMode = "GO";
-    status = `OBSTACLE ${dist} cm - STOPPED`;
-    serialCmd = "S";
+    prevL = 0; prevR = 0;
+    status = `LATCHED ${latchedFault} - RESET (R) REQUIRED`;
+    serialCmd = "ERR,LATCHED," + latchedFault;
     cls = "danger";
   } else if (!found) {
     fsmMode = "GO";
+    prevL = 0; prevR = 0;
     status = "NO GREEN - STOPPED";
     serialCmd = "S";
     cls = "danger";
   } else if (fsmMode === "GO") {
     if (Math.abs(err) > OUT_TOL) {
       fsmMode = "RECENTRE";
+      prevL = 0; prevR = 0;
       status = `OFF CENTRE error=${err >= 0 ? "+" : ""}${Math.round(err)} - STOP`;
       serialCmd = "S";
       cls = "warn";
     } else {
       const corr = STEER_GAIN * err;
-      lPwm = clampPwm(FORWARD_PWM + corr);
-      rPwm = clampPwm(FORWARD_PWM - corr);
+      prevL = rampPwm(prevL, FORWARD_PWM + corr);
+      prevR = rampPwm(prevR, FORWARD_PWM - corr);
       status = `ON TAPE - FORWARD error=${err >= 0 ? "+" : ""}${Math.round(err)}`;
-      serialCmd = `M,${lPwm},${rPwm},200`;
+      serialCmd = `M,${prevL},${prevR},200`;
       cls = "ok";
     }
   } else {
     if (Math.abs(err) <= IN_TOL) {
       fsmMode = "GO";
       const corr = STEER_GAIN * err;
-      lPwm = clampPwm(FORWARD_PWM + corr);
-      rPwm = clampPwm(FORWARD_PWM - corr);
+      prevL = rampPwm(prevL, FORWARD_PWM + corr);
+      prevR = rampPwm(prevR, FORWARD_PWM - corr);
       status = `CENTRED error=${err >= 0 ? "+" : ""}${Math.round(err)} - RESUMING`;
-      serialCmd = `M,${lPwm},${rPwm},200`;
+      serialCmd = `M,${prevL},${prevR},200`;
       cls = "ok";
     } else {
       const d = err > 0 ? 1 : -1;
       const ms = Math.min(100, Math.round(35 + 0.8 * Math.abs(err)));
-      lPwm = PIVOT_PWM * d;
-      rPwm = -PIVOT_PWM * d;
+      prevL = PIVOT_PWM * d;
+      prevR = -PIVOT_PWM * d;
       status = `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${d > 0 ? "right" : "left"}`;
-      serialCmd = `M,${lPwm},${rPwm},${ms}`;
+      serialCmd = `M,${prevL},${prevR},${ms}`;
       cls = "warn";
     }
   }
 
-  ctx.fillStyle = "rgba(8, 12, 18, 0.72)";
+  ctx.fillStyle = "rgba(8, 12, 18, 0.78)";
   ctx.fillRect(0, 0, W, 26);
   ctx.fillRect(0, H - 26, W, 26);
-  ctx.font = "bold 12px monospace";
+  ctx.font = "bold 11px monospace";
   ctx.fillStyle = cls === "danger" ? "#f87171" : (cls === "warn" ? "#fbbf24" : "#00ff66");
-  ctx.fillText(status, 8, 17);
+  ctx.fillText(status.slice(0, 44), 8, 17);
   ctx.fillStyle = "#fde047";
-  ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px  dist=${dist}cm`, 8, H - 9);
+  ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px conf=${conf.toFixed(2)} d=${dist}cm`, 8, H - 9);
 
   simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
+  simConf.textContent = conf.toFixed(2);
   simState.textContent = status;
   simState.className = cls;
+  simFault.textContent = latchedFault;
+  simFault.className = latchedFault === "OK" ? "ok" : "danger";
   simSerial.textContent = serialCmd;
-  simPwm.textContent = `L: ${lPwm} | R: ${rPwm}`;
+  simPwm.textContent = `L: ${prevL} | R: ${prevR}`;
 }
 
 function updateSyntheticSim() {
@@ -226,7 +236,7 @@ function updateSyntheticSim() {
     ctx.stroke();
   }
 
-  applyFsmAndHud(visible, err, dist);
+  applyFsmAndHud(visible, err, dist, visible ? 0.98 : 0.0);
 }
 
 function processWebcamFrame() {
@@ -253,20 +263,22 @@ function processWebcamFrame() {
     }
     ctx.putImageData(maskImg, W, 0);
 
-    let found = false, err = 0.0;
+    let found = false, err = 0.0, conf = 0.0;
     if (totalGreen >= MIN_PIXELS) {
-      let near = bandCx(bin, NEAR_TOP, NEAR_BOT);
-      let far = bandCx(bin, FAR_TOP, FAR_BOT);
+      let [near, nearArea] = bandCx(bin, NEAR_TOP, NEAR_BOT);
+      let [far, farArea] = bandCx(bin, FAR_TOP, FAR_BOT);
       if (near !== null || far !== null) {
+        const both = near !== null && far !== null;
         if (near === null) near = far;
         if (far === null) far = near;
         err = 0.6 * (near - W / 2) + 0.4 * (far - W / 2);
+        conf = Math.min(1.0, ((nearArea + farArea) / Math.max(1, totalGreen)) * (both ? 1.0 : 0.65));
         found = true;
       }
     }
     const dist = parseInt(distEl.value, 10);
     distOut.textContent = `${dist} cm`;
-    applyFsmAndHud(found, err, dist);
+    applyFsmAndHud(found, err, dist, conf);
   }
   webcamRaf = requestAnimationFrame(processWebcamFrame);
 }
@@ -308,6 +320,42 @@ webcamBtn.addEventListener("click", async () => {
   }
 });
 
+// Explicit fault reset mirroring Arduino 'R' command
+resetFaultBtn.addEventListener("click", () => {
+  const dist = parseInt(distEl.value, 10);
+  if (dist >= STOP_CM) {
+    latchedFault = "OK";
+    fsmMode = "GO";
+  }
+  updateSyntheticSim();
+});
+
+const PRESETS = {
+  forward: { offset: 12, curve: 18, dist: 85, visible: true },
+  drift: { offset: 72, curve: 35, dist: 85, visible: true },
+  obstacle: { offset: 0, curve: 0, dist: 12, visible: true },
+  lost: { offset: 0, curve: 0, dist: 85, visible: false },
+};
+document.querySelectorAll("[data-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const p = PRESETS[btn.getAttribute("data-preset")];
+    if (!p) return;
+    if (webcamStream) stopWebcam();
+    if (sweepTimer) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+      autoBtn.textContent = "Auto-Drive Sweep";
+    }
+    if (p.dist >= STOP_CM) latchedFault = "OK";
+    fsmMode = "GO";
+    offsetEl.value = p.offset;
+    curveEl.value = p.curve;
+    distEl.value = p.dist;
+    presentEl.checked = p.visible;
+    updateSyntheticSim();
+  });
+});
+
 [offsetEl, curveEl, distEl, presentEl].forEach((el) => el.addEventListener("input", updateSyntheticSim));
 
 autoBtn.addEventListener("click", () => {
@@ -318,10 +366,12 @@ autoBtn.addEventListener("click", () => {
     autoBtn.textContent = "Auto-Drive Sweep";
     return;
   }
+  latchedFault = "OK";
   autoBtn.textContent = "Stop Sweep";
   let tick = 0;
   sweepTimer = setInterval(() => {
     tick += 0.08;
+    if (parseInt(distEl.value, 10) >= STOP_CM && latchedFault !== "OK") latchedFault = "OK";
     offsetEl.value = Math.round(55 * Math.sin(tick));
     curveEl.value = Math.round(30 * Math.cos(tick * 1.3));
     distEl.value = tick % 12 > 9.5 ? 14 : 85;

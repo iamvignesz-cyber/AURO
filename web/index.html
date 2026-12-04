@@ -40,20 +40,20 @@
 
         <div class="hero-kpis">
           <div class="kpi">
-            <span class="kpi-val">0.42 ms</span>
-            <span class="kpi-lbl">Vision Latency (2,386 FPS)</span>
+            <span class="kpi-val">30 FPS</span>
+            <span class="kpi-lbl">USB Camera Capture Ceiling (&lt; 1 ms compute)</span>
           </div>
           <div class="kpi">
-            <span class="kpi-val">0.00 px</span>
-            <span class="kpi-lbl">Centroid Error (±110 px)</span>
+            <span class="kpi-val">500 ms</span>
+            <span class="kpi-lbl">Arduino Hardware Pulse Watchdog</span>
           </div>
           <div class="kpi">
-            <span class="kpi-val">&lt; 20 cm</span>
-            <span class="kpi-lbl">2-Hit Ultrasonic Lockout</span>
+            <span class="kpi-val">Latched</span>
+            <span class="kpi-lbl">&lt; 20 cm Obstacle &amp; Sensor Fault Lockout</span>
           </div>
           <div class="kpi">
-            <span class="kpi-val">115200</span>
-            <span class="kpi-lbl">Baud Serial Watchdog</span>
+            <span class="kpi-val">7 + 9</span>
+            <span class="kpi-lbl">C++ Firmware &amp; Python Safety Tests</span>
           </div>
         </div>
 
@@ -71,12 +71,21 @@
       <div class="hero-video-card">
         <video id="demoVideo" controls autoplay muted loop playsinline poster="images/assembled-hardware.jpg" aria-label="Meta Monkey 4WD Green Line Following Robot narrated hardware and simulation video">
           <source src="demo.mp4" type="video/mp4" />
+          <track kind="captions" src="captions.vtt" srclang="en" label="English" default />
           Your browser does not support HTML5 video.
         </video>
         <div class="video-caption">
-          <span><strong>demo.mp4</strong> · 55.5 s · 1280×720 H.264 + Voiceover &amp; Synth Audio</span>
+          <span><strong>demo.mp4</strong> · 55.5 s · 1280×720 H.264 + Voiceover &amp; Captions</span>
           <a href="demo.mp4" download>Download MP4 ↓</a>
         </div>
+        <details class="transcript-box">
+          <summary>Read Full Video Transcript (Accessibility)</summary>
+          <p><strong>0:00 — Why Vision Beats IR:</strong> Standard infrared line sensors fail on colored tape and uneven glare. Meta Monkey solves this with real-time OpenCV vision on a Raspberry Pi 4 and hardware-safe motor control on an Arduino Uno.</p>
+          <p><strong>0:11 — All Parts &amp; Build:</strong> Built on a double-deck acrylic 4WD chassis, four geared BO motors connect to an L298N driver powered by an 11.1 V 3S 18650 pack, isolated from the Pi's 5 V power bank with a shared common ground.</p>
+          <p><strong>0:22 — How It Works:</strong> A Logitech C270 webcam tracks near and far green tape bands. When drift exceeds 30 px, timed pivot nudges recenter the chassis, while the HC-SR04 sensor latches a stop under 20 cm or on sensor failure.</p>
+          <p><strong>0:35 — Real-World Examples:</strong> Powers low-cost warehouse guided vehicles, hospital supply carts, reconfigurable factory floor lanes, and smart greenhouse rovers without buried magnetic tracks.</p>
+          <p><strong>0:46 — Verification:</strong> Verified with automated Python unit tests, C++ firmware safety tests, and synthetic vision compute benchmarks.</p>
+        </details>
       </div>
     </section>
 
@@ -84,10 +93,10 @@
     <section id="simulator" class="section container">
       <div class="section-head">
         <div>
-          <span class="eyebrow">INTERACTIVE HARDWARE-IN-THE-LOOP SIMULATOR</span>
-          <h2>Test Every Scenario &amp; Real Laptop Webcam Live</h2>
+          <span class="eyebrow">CLIENT-SIDE BROWSER SIMULATOR (NOT CONNECTED TO PHYSICAL ROBOT)</span>
+          <h2>Interactive Vision &amp; Safety-Latch Simulator</h2>
         </div>
-        <p class="section-sub">Load a real-world preset, drag the sliders, or enable your laptop webcam to see live HSV segmentation, hysteresis FSM, serial packets, and 4WD PWM outputs.</p>
+        <p class="section-sub">Browser simulation mirroring <code>pi/green_go.py</code> &amp; <code>robot_slave.ino</code> fault latching (does not send commands to physical hardware). Test presets, sliders, or your laptop webcam.</p>
       </div>
 
       <div class="preset-bar">
@@ -120,15 +129,18 @@
             <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
               <button id="webcamBtn" class="btn-small" type="button">Use Laptop Webcam</button>
               <button id="autoDemoBtn" class="btn-small" type="button">Auto-Drive Sweep</button>
+              <button id="resetFaultBtn" class="btn-small" type="button">Reset Latch (R)</button>
             </div>
           </div>
           <video id="webcamFeed" autoplay playsinline muted style="display:none"></video>
 
           <div class="telemetry-box" aria-live="polite" aria-label="Live simulated robot telemetry">
             <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
-            <div><span>FSM State</span><strong id="simState" class="ok">ON TAPE - FORWARD</strong></div>
-            <div><span>Serial Command (Pi → Uno)</span><code id="simSerial">M,150,150,200</code></div>
-            <div><span>Left / Right 4WD PWM</span><strong id="simPwm">L: 150 | R: 150</strong></div>
+            <div><span>Tracking Confidence</span><strong id="simConf">1.00</strong></div>
+            <div><span>FSM / Safety State</span><strong id="simState" class="ok">ON TAPE - FORWARD</strong></div>
+            <div><span>Latched Fault</span><strong id="simFault">OK</strong></div>
+            <div><span>Simulated Serial (Pi → Uno)</span><code id="simSerial">M,150,150,200</code></div>
+            <div><span>Slew-Limited 4WD PWM (Max 175)</span><strong id="simPwm">L: 150 | R: 150</strong></div>
           </div>
         </div>
 
@@ -247,29 +259,29 @@
 
       <div class="bench-grid">
         <div class="card bench-card">
-          <h3>Pipeline Throughput (200–500 Iterations)</h3>
+          <h3>Synthetic Vision Compute Budget (Not Physical Robot Speed)</h3>
+          <p class="section-sub" style="margin-bottom:0.75rem;">Real robot control is capped at <strong>30 FPS (33.3 ms/frame)</strong> by the USB webcam. Below shows compute headroom on synthetic <code>320×240</code> frames (200 iterations):</p>
           <div class="bar-row">
-            <span>Vision HSV + Dual-Band Centroid (<code>0.443 ms</code>)</span>
-            <div class="bar"><div style="width:97%">2,255 FPS</div></div>
+            <span>Vision HSV + Connected Components (<code>0.48 ms</code> mean)</span>
+            <div class="bar"><div style="width:97%">1.4% of 33.3 ms 30 FPS budget</div></div>
           </div>
           <div class="bar-row">
-            <span>MJPEG HUD Composite + JPEG Encode (<code>0.591 ms</code>)</span>
-            <div class="bar"><div style="width:95%">1,692 FPS</div></div>
+            <span>MJPEG HUD Composite + JPEG Encode (<code>0.66 ms</code> mean)</span>
+            <div class="bar"><div style="width:95%">2.0% of 33.3 ms 30 FPS budget</div></div>
           </div>
           <div class="bar-row">
-            <span>Combined Vision + HUD Pipeline (<code>1.034 ms</code>)</span>
-            <div class="bar"><div style="width:98%">967 FPS (&lt; 3.2% of 30 FPS budget)</div></div>
+            <span>Combined Vision + HUD Compute (<code>1.14 ms</code> mean)</span>
+            <div class="bar"><div style="width:98%">3.4% of 33.3 ms frame budget</div></div>
           </div>
         </div>
 
         <div class="card bench-card">
-          <h3>PTY Serial + MJPEG Verification</h3>
+          <h3>Automated Verification Scope (No Hardware Claims Fabricated)</h3>
           <ul class="spec-list">
-            <li><strong>Handshake:</strong> <code>P</code> → <code>PONG</code> verified at <code>115200</code> baud.</li>
-            <li><strong>Forward &amp; Trim:</strong> <code>55× M,149,150,200</code> packets emitted cleanly on centred tape.</li>
-            <li><strong>Pivot Recovery:</strong> <code>+80 px</code> shift triggered <code>3× M,135,-135,...</code> nudges and resumed <code>GO</code>.</li>
-            <li><strong>Safety Stops:</strong> <code>D,12</code> triggered immediate <code>OBSTACLE 12 cm - STOPPED</code> + <code>S</code>; missing tape &amp; camera stall triggered <code>S</code>.</li>
-            <li><strong>Sweep Accuracy:</strong> <code>0.00 px</code> max centroid error across <code>[-110, +110] px</code> with <code>11/11</code> FSM modes exact.</li>
+            <li><strong>Arduino C++ Firmware Tests (<code>7/7</code> via <code>g++</code>):</strong> Verified fail-safe <code>-1</code> ultrasonic fault latch, persistent <code>&lt; 20 cm</code> obstacle latch, <code>500 ms</code> pulse watchdog, <code>E</code> E-stop, <code>R</code> reset check, and malformed packet rejection.</li>
+            <li><strong>Python Unit Tests (<code>9/9</code>):</strong> Connected-component reflection rejection, PID anti-windup, PWM slew-rate limiting, HUD Bearer-token auth (<code>401</code>/<code>200</code>), and serial disconnect safety.</li>
+            <li><strong>Serial Protocol Integration Test (Linux PTY):</strong> Verified <code>P→PONG</code>, <code>D</code> polling, <code>M</code> driving, <code>NUDGE</code> recovery, and obstacle stops.</li>
+            <li><strong>Pending Physical Validation:</strong> End-to-end Pi 4 camera FPS, floor-track latency, and battery runtime are documented for live bench calibration.</li>
           </ul>
         </div>
       </div>

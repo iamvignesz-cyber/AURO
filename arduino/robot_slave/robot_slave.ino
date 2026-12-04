@@ -1,5 +1,18 @@
-// Uno slave for 4WD Green Line Follower Robot (left pair -> ENA/IN1/IN2, right pair -> ENB/IN3/IN4).
-// Pi -> Uno: P | M,left,right,duration_ms | S | D     Uno -> Pi: PONG | D,<cm>
+// Uno safety & motor slave for 4WD Green Line Follower Robot
+// Wiring: ENA=D5, ENB=D6, IN1=D7, IN2=D8, IN3=D9, IN4=D10, ECHO=D11, TRIG=D12
+//
+// Serial Protocol (115200 baud, '\n'-terminated):
+//   P                      -> PONG
+//   M,<left>,<right>,<ms>  -> OK,M,<l>,<r>,<ms> | ERR,LATCHED | ERR,BAD_ARGS | ERR,BAD_PWM | ERR,BAD_DUR
+//   S                      -> OK,S       (immediate stop)
+//   E                      -> OK,ESTOP   (latched emergency stop until R)
+//   R                      -> OK,RESET | ERR,RESET_BLOCKED (clears latch only if HC-SR04 is healthy & >= 20 cm)
+//   D                      -> D,<cm>,<STATE>  (STATE: OK | FAULT_OBSTACLE | FAULT_SENSOR | FAULT_ESTOP)
+
+#ifndef UNIT_TEST
+#include <Arduino.h>
+#endif
+
 #define ENA 5
 #define IN1 7
 #define IN2 8
@@ -9,54 +22,178 @@
 #define TRIG 12
 #define ECHO 11
 
-const int LEFT_POLARITY  = 1;   // set -1 if the left wheels spin backwards
-const int RIGHT_POLARITY = 1;   // set -1 if the right wheels spin backwards
+const int LEFT_POLARITY  = 1;   // Set -1 if left wheels spin backwards
+const int RIGHT_POLARITY = 1;   // Set -1 if right wheels spin backwards
 const int STOP_CM = 20;
+const int MAX_VALID_CM = 400;
+const int MAX_PWM_ABS = 175;    // Caps RMS voltage on 6V BO motors powered by 3S 18650 via L298N
+const unsigned long MAX_PULSE_MS = 500;
+const unsigned long PING_INTERVAL_MS = 60;
+const byte OBSTACLE_HITS_REQ = 2;
+const byte SENSOR_FAULT_HITS_REQ = 3;
 
-unsigned long stopAt = 0, lastPing = 0;
-bool moving = false, obstacle = false;
-int dist = 200, hits = 0;
-char buf[40];
+enum FaultState {
+  FAULT_NONE = 0,
+  FAULT_OBSTACLE = 1,
+  FAULT_SENSOR = 2,
+  FAULT_ESTOP = 3
+};
+
+unsigned long stopAt = 0;
+unsigned long lastPing = 0;
+bool moving = false;
+FaultState fault = FAULT_NONE;
+int dist = -1;
+byte obstacleHits = 0;
+byte sensorFaultHits = 0;
+char buf[48];
 byte n = 0;
 
+const char* faultName(FaultState f) {
+  switch (f) {
+    case FAULT_OBSTACLE: return "FAULT_OBSTACLE";
+    case FAULT_SENSOR:   return "FAULT_SENSOR";
+    case FAULT_ESTOP:    return "FAULT_ESTOP";
+    default:             return "OK";
+  }
+}
+
 void setMotor(int a, int b, int en, int spd) {
-  spd = constrain(spd, -255, 255);
-  digitalWrite(a, spd > 0);
-  digitalWrite(b, spd < 0);
+  spd = constrain(spd, -MAX_PWM_ABS, MAX_PWM_ABS);
+  digitalWrite(a, spd > 0 ? HIGH : LOW);
+  digitalWrite(b, spd < 0 ? HIGH : LOW);
   analogWrite(en, abs(spd));
 }
+
 void drive(int l, int r) {
   setMotor(IN1, IN2, ENA, l * LEFT_POLARITY);
   setMotor(IN3, IN4, ENB, r * RIGHT_POLARITY);
 }
-void stopMotors() { drive(0, 0); moving = false; }
 
+void stopMotors() {
+  drive(0, 0);
+  moving = false;
+}
+
+// Returns distance in cm, or -1 on missing echo / out-of-range fault (never fails open).
 int readCm() {
-  digitalWrite(TRIG, LOW);  delayMicroseconds(3);
-  digitalWrite(TRIG, HIGH); delayMicroseconds(10);
   digitalWrite(TRIG, LOW);
-  long d = pulseIn(ECHO, HIGH, 12000);
-  if (d == 0) return 200;
-  return (int)(d * 0.034 / 2);
+  delayMicroseconds(3);
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG, LOW);
+  unsigned long d = pulseIn(ECHO, HIGH, 25000);
+  if (d == 0) return -1;
+  long cm = (long)(d * 0.0343 / 2.0);
+  if (cm <= 0 || cm > MAX_VALID_CM) return -1;
+  return (int)cm;
+}
+
+bool parseStrictLong(const char* s, long* out) {
+  if (!s || *s == '\0') return false;
+  char* endp = NULL;
+  long val = strtol(s, &endp, 10);
+  if (endp == s || *endp != '\0') return false;
+  *out = val;
+  return true;
+}
+
+void updateSafetyFromPing(int cm) {
+  if (cm < 0) {
+    if (sensorFaultHits < 10) sensorFaultHits++;
+    obstacleHits = 0;
+    dist = -1;
+    if (sensorFaultHits >= SENSOR_FAULT_HITS_REQ) {
+      fault = FAULT_SENSOR;
+      stopMotors();
+    }
+    return;
+  }
+
+  sensorFaultHits = 0;
+  dist = cm;
+  if (cm < STOP_CM) {
+    if (obstacleHits < 10) obstacleHits++;
+    if (obstacleHits >= OBSTACLE_HITS_REQ) {
+      fault = FAULT_OBSTACLE;
+      stopMotors();
+    }
+  } else {
+    obstacleHits = 0;
+  }
 }
 
 void handleLine() {
   buf[n] = 0;
-  if (buf[0] == 'P') Serial.println("PONG");
-  else if (buf[0] == 'S') stopMotors();
-  else if (buf[0] == 'D') { Serial.print("D,"); Serial.println(dist); }
-  else if (buf[0] == 'M') {
-    strtok(buf, ",");
-    char *a = strtok(NULL, ",");
-    char *b = strtok(NULL, ",");
-    char *c = strtok(NULL, ",");
-    if (a && b && c) {
-      long dur = atol(c);
-      if (dur <= 0 || dur > 2000 || obstacle) { stopMotors(); return; }
-      stopAt = millis() + dur;
-      moving = true;
-      drive(atoi(a), atoi(b));
+  if (n == 0) return;
+
+  if (buf[0] == 'P' && buf[1] == '\0') {
+    Serial.println("PONG");
+  } else if (buf[0] == 'S' && buf[1] == '\0') {
+    stopMotors();
+    Serial.println("OK,S");
+  } else if (buf[0] == 'E' && buf[1] == '\0') {
+    fault = FAULT_ESTOP;
+    stopMotors();
+    Serial.println("OK,ESTOP");
+  } else if (buf[0] == 'R' && buf[1] == '\0') {
+    int cm = readCm();
+    if (cm >= STOP_CM) {
+      fault = FAULT_NONE;
+      obstacleHits = 0;
+      sensorFaultHits = 0;
+      dist = cm;
+      Serial.println("OK,RESET");
+    } else {
+      dist = cm;
+      stopMotors();
+      Serial.println("ERR,RESET_BLOCKED");
     }
+  } else if (buf[0] == 'D' && buf[1] == '\0') {
+    Serial.print("D,");
+    Serial.print(fault == FAULT_SENSOR ? -1 : dist);
+    Serial.print(",");
+    Serial.println(faultName(fault));
+  } else if (buf[0] == 'M' && buf[1] == ',') {
+    if (fault != FAULT_NONE) {
+      stopMotors();
+      Serial.print("ERR,LATCHED,");
+      Serial.println(faultName(fault));
+      return;
+    }
+    char* a = strtok(buf + 2, ",");
+    char* b = strtok(NULL, ",");
+    char* c = strtok(NULL, ",");
+    char* extra = strtok(NULL, ",");
+    long l = 0, r = 0, dur = 0;
+    if (!a || !b || !c || extra != NULL ||
+        !parseStrictLong(a, &l) || !parseStrictLong(b, &r) || !parseStrictLong(c, &dur)) {
+      stopMotors();
+      Serial.println("ERR,BAD_ARGS");
+      return;
+    }
+    if (l < -255 || l > 255 || r < -255 || r > 255) {
+      stopMotors();
+      Serial.println("ERR,BAD_PWM");
+      return;
+    }
+    if (dur <= 0 || (unsigned long)dur > MAX_PULSE_MS) {
+      stopMotors();
+      Serial.println("ERR,BAD_DUR");
+      return;
+    }
+    stopAt = millis() + (unsigned long)dur;
+    moving = true;
+    drive((int)l, (int)r);
+    Serial.print("OK,M,");
+    Serial.print(constrain((int)l, -MAX_PWM_ABS, MAX_PWM_ABS));
+    Serial.print(",");
+    Serial.print(constrain((int)r, -MAX_PWM_ABS, MAX_PWM_ABS));
+    Serial.print(",");
+    Serial.println(dur);
+  } else {
+    stopMotors();
+    Serial.println("ERR,UNKNOWN");
   }
 }
 
@@ -72,15 +209,27 @@ void setup() {
 void loop() {
   while (Serial.available()) {
     char ch = Serial.read();
-    if (ch == '\n') { handleLine(); n = 0; }
-    else if (ch != '\r' && n < sizeof(buf) - 1) buf[n++] = ch;
+    if (ch == '\n') {
+      handleLine();
+      n = 0;
+    } else if (ch != '\r') {
+      if (n < sizeof(buf) - 1) {
+        buf[n++] = ch;
+      } else {
+        // Overflow guard: discard malformed oversized frame and stop motors
+        stopMotors();
+        n = 0;
+        while (Serial.available() && Serial.read() != '\n') {}
+        Serial.println("ERR,OVERFLOW");
+      }
+    }
   }
-  if (millis() - lastPing >= 60) {
-    lastPing = millis();
-    dist = readCm();
-    hits = (dist < STOP_CM) ? min(hits + 1, 3) : 0;
-    obstacle = (hits >= 2);
-    if (obstacle) stopMotors();          // never auto-resumes
+  unsigned long now = millis();
+  if (now - lastPing >= PING_INTERVAL_MS) {
+    lastPing = now;
+    updateSafetyFromPing(readCm());
   }
-  if (moving && (long)(millis() - stopAt) >= 0) stopMotors();
+  if (moving && (long)(now - stopAt) >= 0) {
+    stopMotors();
+  }
 }

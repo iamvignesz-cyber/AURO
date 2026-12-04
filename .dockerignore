@@ -1,0 +1,10 @@
+.git
+.github
+.vercel
+.env.local
+__pycache__
+arduino
+pi
+tests
+docs
+*.pyc

@@ -12,6 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install C++ tools & cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck
+
+      - name: Run Arduino firmware static analysis & C++ safety tests
+        run: |
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
+          g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test
+          /tmp/fw_test
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -28,8 +37,8 @@ jobs:
           python -m py_compile pi/green_go.py tests/test_green_go.py tests/benchmark.py
           python pi/green_go.py --help
 
-      - name: Run unit tests
+      - name: Run Python unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Run vision & HUD benchmarks
+      - name: Run synthetic vision compute benchmark
         run: python tests/benchmark.py --iterations 200

@@ -1,0 +1,16 @@
+WEBVTT
+
+00:00.300 --> 00:11.400
+Standard infrared line sensors fail on colored tape and uneven glare. Meta Monkey solves this with real-time OpenCV vision on a Raspberry Pi 4 and hardware-safe motor control on an Arduino Uno.
+
+00:11.430 --> 00:22.700
+Built on a double-deck acrylic four-wheel-drive chassis, four geared motors connect to an L298N driver powered by an 11-volt battery pack, isolated from the Pi's 5-volt supply with a shared common ground.
+
+00:22.570 --> 00:34.600
+A Logitech webcam tracks near and far green tape bands. When drift exceeds 30 pixels, timed pivot nudges recenter the chassis, while the ultrasonic sensor locks all motors under 20 centimeters.
+
+00:35.100 --> 00:46.900
+In the real world, this architecture powers warehouse guided vehicles, hospital supply carts, reconfigurable factory floor lanes, and smart greenhouse rovers without expensive buried magnetic tracks.
+
+00:46.330 --> 00:54.800
+Benchmarked at under one millisecond per frame on synthetic compute tests with full unit and C++ firmware safety verification. Try the interactive simulator now.

@@ -18,7 +18,7 @@ The robot uses a **two-tier embedded hardware architecture** so high-bandwidth c
 2. **Low-Level Real-Time Safety & Motor Controller — Arduino Uno**:
    - Drives the **L298N Dual H-Bridge** via PWM (`ENA`, `ENB`) and direction pins (`IN1..IN4`).
    - Independently polls the **HC-SR04 Ultrasonic Sensor** every `60 ms`.
-   - Enforces a **hardware-autonomous emergency stop** (`< 20 cm`, 2 consecutive readings) and a **`2000 ms` motion pulse watchdog**, so even if the Raspberry Pi freezes or the USB cable disconnects, the motors halt automatically.
+   - Enforces a **hardware-autonomous latched emergency stop** (`< 20 cm` 2-hit obstacle lockout OR `3` consecutive `-1` missing-echo sensor faults) and a **`500 ms` motion pulse watchdog**, so even if the Raspberry Pi freezes, the USB cable disconnects, or the HC-SR04 unplugs, motors halt and remain latched until an explicit `R` reset passes a healthy ping check.
 
 ---
 
@@ -58,7 +58,7 @@ The robot uses a **two-tier embedded hardware architecture** so high-bandwidth c
 
 ### Why Dual Isolated Power Rails + Common Ground?
 - **Voltage Drop Protection**: When all 4 BO motors stall or reverse simultaneously during a skid-steer pivot (`PIVOT_PWM = 135`), battery terminal voltage sags momentarily. Keeping the Raspberry Pi 4 on a separate **5V USB power bank** prevents Pi under-voltage throttling or rebooting.
-- **L298N Voltage Drop**: The bipolar L298N drops ~`1.8V–2.2V` across its H-bridge transistors, so an ~`11.1V` 3S Li-ion pack delivers ~`9V` effective peak to the BO motors—well matched for 6V–12V BO gearmotors under PWM (`130..150 / 255`, ~51%–59% duty cycle).
+- **L298N Voltage Drop & Motor Protection**: The bipolar L298N drops ~`1.8V–2.2V` across its H-bridge transistors, so an ~`11.1V` 3S Li-ion pack (`12.6V` fully charged) delivers ~`9–10V` peak to `6V` BO gearmotors. Both `arduino/robot_slave/robot_slave.ino` (`MAX_PWM_ABS = 175`) and `pi/config.json` (`max_pwm = 175`) cap duty cycle to protect the motors. Always equip the 3S 18650 pack with a **3S BMS or inline fuse** for over-current/short-circuit protection.
 - **Mandatory Common Ground**: The 3S battery negative terminal, L298N `GND`, and Arduino Uno `GND` **must** share a common reference so `ENA/ENB/IN1..IN4` logic levels are valid.
 
 ---
@@ -130,9 +130,9 @@ The robot uses a **two-tier embedded hardware architecture** so high-bandwidth c
   - Halts after `RECENTRE_TIMEOUT_S = 12.0 s` if alignment cannot be recovered.
 
 ### 3. Hardware Fail-Safes (`arduino/robot_slave/robot_slave.ino`)
-- **Command Watchdog**: Every `M,L,R,ms` command requires `1 <= ms <= 2000`. The Arduino automatically stops motors when `millis() >= stopAt`—even if the Pi crashes mid-run.
-- **2-Hit Obstacle Lockout**: HC-SR04 pings every `60 ms`; two consecutive readings `< 20 cm` latch `obstacle = true` and reject all `M` commands until cleared.
-- **Camera Frame Watchdog**: If no new camera frame arrives for `> 0.5 s`, the Pi sends `S` (`NO FRAME from camera - STOPPED`).
+- **Command Watchdog**: Every `M,L,R,ms` command requires `1 <= ms <= 500` and strict integer parsing. The Arduino automatically stops motors when `millis() >= stopAt`—halting within `0.5 s` if the Pi freezes.
+- **Sensor Fail-Safe (`-1`) & Latched Lockout**: Missing HC-SR04 echoes (`pulseIn == 0`) return `-1` (never a fake clear distance). Two consecutive pings `< 20 cm` latch `FAULT_OBSTACLE`, three consecutive `-1` pings latch `FAULT_SENSOR`, and `E` latches `FAULT_ESTOP`. All `M` commands are rejected (`ERR,LATCHED`) until an explicit `R` command passes a healthy `>= 20 cm` ping.
+- **Camera & Serial Watchdog**: If no new camera frame arrives for `> 0.5 s` or USB serial disconnects (`SERIAL_DISCONNECTED`), the Pi halts motion cleanly.
 
 ---
 

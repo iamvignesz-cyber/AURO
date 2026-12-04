@@ -1,60 +1,40 @@
-# Benchmarks & Verification Report
+# Benchmarks & Verification Methodology
 
-All automated tests and benchmarks below were executed directly against [`pi/green_go.py`](../pi/green_go.py) and [`pi/cam_setup.sh`](../pi/cam_setup.sh) using [`tests/test_green_go.py`](../tests/test_green_go.py) and [`tests/benchmark.py`](../tests/benchmark.py).
+This document clearly separates **synthetic compute-budget benchmarks** from **automated firmware/protocol tests** and **pending physical robot measurements**.
 
----
-
-## 1. Vision & Live HUD Latency Benchmarks (500 Iterations, 320×240 BGR Frames)
-
-| Stage | WSL Ubuntu (`cv2 4.5.4`) | Windows (`cv2 5.1.0`) | Target Real-Time Budget (`30 FPS = 33.3 ms`) |
-| ----- | ------------------------ | --------------------- | -------------------------------------------- |
-| **HSV Mask + Dual-Band Centroid (`find_tape`)** | **0.438 ms** mean (`0.385 ms` median, `0.680 ms` p95) → **2,282.0 FPS** | **1.108 ms** mean (`0.931 ms` median, `2.134 ms` p95) → **902.4 FPS** | < 3.5% of 33.3 ms frame budget |
-| **MJPEG HUD Composite + JPEG Encode (`render`)** | **0.419 ms** mean (`0.387 ms` median, `0.586 ms` p95) → **2,386.5 FPS** | **2.428 ms** mean (`1.071 ms` median, `2.191 ms` p95) → **411.8 FPS** | < 7.5% of 33.3 ms frame budget |
-| **Combined Vision + HUD Pipeline** | **0.857 ms** mean → **1,166.5 FPS** | **3.536 ms** mean → **282.8 FPS** | Well within 30 FPS camera capture cadence |
+> **Important Honesty Note:** Synthetic image benchmarks measure CPU processing speed on `320×240` frames. On the physical robot, real-world loop throughput is bounded by the **Logitech C270 USB webcam (`~30 FPS`, `33.3 ms/frame`)**, `115200`-baud serial round-trips, and BO gearmotor mechanical inertia—not the synthetic compute ceiling.
 
 ---
 
-## 2. Lateral Error Accuracy Sweep (Noisy Synthetic Frames, `σ = 6.0`)
+## 1. Synthetic Vision Compute Budget (`tests/benchmark.py --iterations 200`)
 
-Across 11 lateral offsets spanning `-110 px` to `+110 px` on `320×240` frames:
-- **Detection Rate**: `11 / 11` (`100%`)
-- **FSM Mode Classification (`GO` vs `RECENTRE`)**: `11 / 11` (`100%`)
-- **Maximum Centroid Error**: **`0.00 px`**
+| Stage | WSL Ubuntu (`cv2 4.5.4`) | Windows (`cv2 5.1.0`) | Share of 30 FPS (`33.3 ms`) Camera Budget |
+| ----- | ------------------------ | --------------------- | ----------------------------------------- |
+| HSV Mask + Connected-Component Centroid (`find_tape`) | `~0.48–0.69 ms` | `~0.48 ms` | `< 2.1%` |
+| MJPEG HUD Composite + JPEG Encode (`render`) | `~0.66–0.69 ms` | `~0.66 ms` | `< 2.1%` |
+| Combined Vision + HUD Compute | `~1.14–1.38 ms` | `~1.14 ms` | **`< 4.2%`** (leaves `> 95%` margin on 30 FPS capture) |
 
-| True Offset | Measured Error | Abs Diff | Selected Mode | Match |
-| ----------- | -------------- | -------- | ------------- | ----- |
-| `-110 px` | `-110.00 px` | `0.00 px` | `RECENTRE` | Pass |
-| `-80 px` | `-80.00 px` | `0.00 px` | `RECENTRE` | Pass |
-| `-50 px` | `-50.00 px` | `0.00 px` | `RECENTRE` | Pass |
-| `-30 px` | `-30.00 px` | `0.00 px` | `GO` | Pass |
-| `-15 px` | `-15.00 px` | `0.00 px` | `GO` | Pass |
-| `0 px` | `0.00 px` | `0.00 px` | `GO` | Pass |
-| `+15 px` | `+15.00 px` | `0.00 px` | `GO` | Pass |
-| `+30 px` | `+30.00 px` | `0.00 px` | `GO` | Pass |
-| `+50 px` | `+50.00 px` | `0.00 px` | `RECENTRE` | Pass |
-| `+80 px` | `+80.00 px` | `0.00 px` | `RECENTRE` | Pass |
-| `+110 px` | `+110.00 px` | `0.00 px` | `RECENTRE` | Pass |
+*Note: Earlier docs listed `0.438 ms` / `0.419 ms` on an earlier `500`-iteration run prior to adding `connectedComponentsWithStats` filtering. All values represent synthetic host compute latency and vary slightly across runs.*
 
 ---
 
-## 3. End-to-End Hardware-in-the-Loop Emulation (PTY Serial + Live MJPEG Stream)
+## 2. Automated Verification Matrix (What Is Proven vs. Pending Hardware)
 
-Tested `pi/green_go.py` end-to-end against a Linux PTY Arduino Uno emulator (`115200` baud protocol) and a live 25 FPS HTTP MJPEG camera feed:
-- **Serial Handshake**: `P` → `PONG` verified
-- **Ultrasonic Polling**: `D` → `D,85` parsed (`dist=85cm`)
-- **Centred Tracking**: Emitted `ON TAPE - FORWARD` and `M,149,150,200` commands
-- **Off-Centre Recovery**: Shifted tape `+80 px` → emitted `NUDGE error=+80 right` with `M,135,-135,...` pivot pulses → resumed `CENTRED` → `ON TAPE - FORWARD`
-- **Obstacle Safety Lockout**: Injected `D,12` (`< 20 cm`) → emitted `OBSTACLE 12 cm - STOPPED` and `S`
-- **Camera Stall Watchdog**: Stopped incoming frames → emitted `NO FRAME from camera - STOPPED` and `S`
-- **Live Browser HUD**: `GET /` returned `200 OK` HTML page; `GET /stream` returned valid `multipart/x-mixed-replace` JPEG frames (`0xFF 0xD8` SOI verified)
-
-> **Scope Note**: Unit tests, benchmarks, and PTY serial emulation run deterministically in CI/local environments without physical Raspberry Pi GPIO/webcam or AVR flashing hardware attached. Arduino sketches (`arduino/robot_slave/robot_slave.ino` and `arduino/motor_test/motor_test.ino`) are validated on the physical Uno via the Arduino IDE.
+| Test Layer | Method & Scope | Current Status |
+| ---------- | -------------- | -------------- |
+| **1. Arduino C++ Firmware Safety Tests** (`tests/test_arduino_firmware.cpp`) | Compiled with `g++ -std=c++17 -Wall -Wextra -Werror` against mocked `millis`/`pulseIn`/`Serial` | **7/7 scenarios passing** (`pulseIn == 0` fail-safe `-1`, latched `FAULT_OBSTACLE`/`FAULT_SENSOR`/`FAULT_ESTOP`, explicit `R` reset, `500 ms` watchdog, `MAX_PWM_ABS = 175` cap, malformed command rejection) |
+| **2. Firmware Static Analysis** (`cppcheck`) | `--enable=warning,performance,portability` on both `.ino` files | **0 warnings / 0 errors** |
+| **3. Python Unit Tests** (`tests/test_green_go.py`) | Vision, reflection rejection, PID anti-windup, PWM slew-rate limiting, `step_fsm`, HTTP Bearer auth/`404`, serial disconnect handling | **9/9 passing** (Windows & WSL) |
+| **4. Serial Protocol Integration Test** (Linux PTY) | `green_go.py` over a raw non-echoing Linux PTY serial emulator + live HTTP MJPEG camera stream | **Passing** (`P→PONG`, `D`, `M`, `NUDGE`, `OBSTACLE 12 cm`, `NO GREEN`, `/stream`) |
+| **5. Physical Robot Floor-Track Validation** | Physical Pi 4 + C270 + Arduino Uno + 4WD chassis on physical green tape track | **Pending live track benchmark recording** (actual camera FPS, end-to-end latency, stopping distance, battery endurance) |
 
 ---
 
 ## Reproduce Locally
 
 ```bash
+cppcheck --enable=warning,performance,portability --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
+g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test && /tmp/fw_test
 python3 -m unittest discover -s tests -v
-python3 tests/benchmark.py --iterations 500
+python3 tests/benchmark.py --iterations 200
 ```
