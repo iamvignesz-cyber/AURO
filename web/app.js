@@ -1,5 +1,13 @@
-// Video chapter jump buttons
+// Video chapter jump buttons & audio toggle
 const video = document.getElementById("demoVideo");
+const unmuteBtn = document.getElementById("unmuteBtn");
+if (unmuteBtn && video) {
+  unmuteBtn.addEventListener("click", () => {
+    video.muted = !video.muted;
+    unmuteBtn.textContent = video.muted ? "🔊 Unmute Audio" : "🔇 Mute Audio";
+    video.play().catch(() => {});
+  });
+}
 document.querySelectorAll("[data-seek]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const t = parseFloat(btn.getAttribute("data-seek"));
