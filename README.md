@@ -1,7 +1,8 @@
 # Meta Monkey — 4WD Green Line Following Robot
 
 [![CI](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml/badge.svg)](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/badge/coverage-90%25%2B-brightgreen)](CHECKS.md)
+[![CodeQL](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/codeql.yml/badge.svg)](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/codeql.yml)
+[![Coverage](https://img.shields.io/badge/coverage-93%25-brightgreen)](CHECKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
 > Built for **VIT — Clash of Commits (Major League Hacking / IEEE RAS)**  
@@ -29,7 +30,7 @@
 2. **True Latched Obstacle & E-Stop Lockout**: Two consecutive pings `< 20 cm` latch `FAULT_OBSTACLE`; `E` latches `FAULT_ESTOP`. Once latched, the Arduino **rejects all `M` commands (`ERR,LATCHED`)** even if the obstacle moves away, until an explicit **`R`** reset succeeds *and* a fresh ping reads `>= 20 cm`.
 3. **500 ms Communication Watchdog**: Every `M` pulse duration is clamped to `1..500 ms`. If the Pi hangs or disconnects, motors stop automatically within `0.5 s`.
 4. **Serial Disconnect & Camera Stall Protection (`pi/green_go.py`)**: Disconnected USB serial (`SERIAL_DISCONNECTED`) or stale camera frames (`> 0.5 s`) immediately halt motion.
-5. **Localhost-Default Read-Only Diagnostics**: The `:8080` MJPEG/JSON HUD binds to **`127.0.0.1` by default**, exposes **zero motor-control endpoints**, and supports Bearer/query `--token` authentication when exposed on LAN (`--host 0.0.0.0`).
+5. **Localhost-Default Read-Only Diagnostics (Fail-Closed)**: The `:8080` MJPEG/JSON HUD binds to **`127.0.0.1` by default**, exposes **zero motor-control endpoints**, requires `--hud-token` (or `HUD_TOKEN`) and **fails closed** on non-loopback `--host` binding without a token, and enforces strict CSP (`style-src 'self'`).
 6. **Power & Battery Safety Note**: The `3S 18650` pack (`11.1 V` nominal, `12.6 V` charged) feeds the L298N (`~2 V` drop). `MAX_PWM_ABS = 175` (~68% duty) caps effective RMS motor voltage within safe `6 V` BO gearmotor limits; **always use a protected 3S BMS / inline fuse** on the battery pack.
 
 ---
