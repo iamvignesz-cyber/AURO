@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""
+4WD Green Line Following Robot — Raspberry Pi Vision & Control Loop.
+
+Follows green tape using HSV thresholding and dual-band centroid tracking.
+Off centre -> stop, tiny pivot nudges, resume.
+No green / obstacle (< 20 cm) / missing camera frame -> immediate stop.
+"""
+import argparse
+import glob
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cv2
+import numpy as np
+import serial
+
+# ---------------- SETTINGS ----------------
+GREEN_LO = np.array([35, 55, 45])     # check the mask in the live view, adjust if needed
+GREEN_HI = np.array([95, 255, 255])
+W, H = 320, 240
+NEAR_TOP, NEAR_BOT = 170, 240
+FAR_TOP, FAR_BOT = 90, 170
+MIN_PIXELS = 300
+BAND_MIN = 60
+CENTER_OFFSET = 0       # error value you see when the robot is truly centred on the tape
+
+OUT_TOL = 30            # px: drift bigger than this -> stop and recentre
+IN_TOL = 15             # px: inside this -> go forward again
+FORWARD_PWM = 150
+STEER_GAIN = 0.12       # slight proportional steering while driving
+PIVOT_PWM = 135         # 4WD skid-steer nudge speed (stay above motor stall point ~130)
+SETTLE_S = 0.35         # wait after each nudge so the camera sees the result
+RECENTRE_TIMEOUT_S = 12.0
+MIN_PWM = 130
+STOP_CM = 20
+CMD_MS = 200
+FRAME_TIMEOUT_S = 0.5
+WEB_PORT = 8080
+# ------------------------------------------
+
+STATE = {"frame": None, "mask": None, "err": 0.0, "status": "starting", "dist": 0}
+
+
+class Cam:
+    def __init__(self, src):
+        self.cap = cv2.VideoCapture(src, cv2.CAP_V4L2) if isinstance(src, int) else cv2.VideoCapture(src)
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, W)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, H)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if not self.cap.isOpened():
+            sys.exit("Camera not found.")
+        self.frame, self.stamp, self.ok = None, 0.0, True
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while self.ok:
+            r, f = self.cap.read()
+            if r:
+                with self.lock:
+                    self.frame, self.stamp = f, time.time()
+            else:
+                time.sleep(0.05)
+
+    def read(self):
+        with self.lock:
+            if self.frame is None:
+                return None, 0.0
+            return self.frame.copy(), self.stamp
+
+    def close(self):
+        self.ok = False
+        time.sleep(0.1)
+        self.cap.release()
+
+
+class Uno:
+    def __init__(self, port="auto"):
+        ports = sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*")) if port == "auto" else [port]
+        if not ports:
+            sys.exit("Arduino not found. Check the USB cable (or run with --dry-run for vision testing).")
+        self.ser = serial.Serial(ports[0], 115200, timeout=0.02)
+        time.sleep(2.2)
+        self.ser.reset_input_buffer()
+        self.ser.write(b"P\n")
+        print("[Arduino]", ports[0], "reply:", self.ser.readline().decode(errors="ignore").strip())
+        self.dist = 200
+
+    def move(self, l, r, ms=CMD_MS):
+        def fix(v):
+            v = int(max(-255, min(255, v)))
+            if v == 0:
+                return 0
+            return v if abs(v) >= MIN_PWM else (MIN_PWM if v > 0 else -MIN_PWM)
+
+        self.ser.write(f"M,{fix(l)},{fix(r)},{int(ms)}\n".encode())
+
+    def stop(self):
+        self.ser.write(b"S\n")
+
+    def poll(self):
+        self.ser.write(b"D\n")
+        for line in self.ser.read(200).decode(errors="ignore").splitlines():
+            if line.startswith("D,"):
+                try:
+                    self.dist = int(line[2:])
+                except ValueError:
+                    pass
+
+    def close(self):
+        try:
+            self.stop()
+        finally:
+            self.ser.close()
+
+
+class DummyUno:
+    """No-op Arduino stub for --dry-run vision & HSV mask calibration without hardware."""
+
+    def __init__(self):
+        self.dist = 200
+        print("[Arduino] --dry-run enabled (serial motor output disabled)")
+
+    def move(self, l, r, ms=CMD_MS):
+        pass
+
+    def stop(self):
+        pass
+
+    def poll(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def band_cx(mask, top, bot):
+    m = mask[top:bot, :]
+    if cv2.countNonZero(m) < BAND_MIN:
+        return None
+    cols = np.where(m.sum(axis=0) > (bot - top) * 255 * 0.3)[0]
+    if len(cols) < 8:
+        return None
+    return (cols[0] + cols[-1]) / 2.0          # midpoint of the tape's outer edges
+
+
+def find_tape(frame):
+    """Return (found, error_px, mask). error > 0 means the tape is to the right."""
+    hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, GREEN_LO, GREEN_HI)
+    k = np.ones((3, 3), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=2)
+    if cv2.countNonZero(mask[FAR_TOP:NEAR_BOT, :]) < MIN_PIXELS:
+        return False, 0.0, mask
+    near = band_cx(mask, NEAR_TOP, NEAR_BOT)
+    far = band_cx(mask, FAR_TOP, FAR_BOT)
+    if near is None and far is None:
+        return False, 0.0, mask
+    if near is None:
+        near = far
+    if far is None:
+        far = near
+    err = 0.6 * (near - W / 2) + 0.4 * (far - W / 2) - CENTER_OFFSET
+    return True, err, mask
+
+
+# ---------------- live view ----------------
+def render():
+    f = STATE["frame"]
+    if f is None:
+        return None
+    left = cv2.resize(f, (W, H))
+    cv2.line(left, (W // 2, 0), (W // 2, H), (255, 255, 0), 1)
+    for y in (FAR_TOP, NEAR_TOP, NEAR_BOT - 1):
+        cv2.line(left, (0, y), (W, y), (0, 200, 255), 1)
+    m = STATE["mask"]
+    right = cv2.cvtColor(cv2.resize(m, (W, H)), cv2.COLOR_GRAY2BGR) if m is not None else np.zeros_like(left)
+    img = np.hstack([left, right])
+    cv2.putText(img, STATE["status"][:58], (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
+    cv2.putText(
+        img,
+        f"err={STATE['err']:+.0f}px  dist={STATE['dist']}cm",
+        (4, H - 8),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.5,
+        (0, 255, 255),
+        1,
+    )
+    ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])
+    return jpg.tobytes() if ok else None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.end_headers()
+            try:
+                while True:
+                    jpg = render()
+                    if jpg:
+                        self.wfile.write(
+                            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                            + str(len(jpg)).encode()
+                            + b"\r\n\r\n"
+                            + jpg
+                            + b"\r\n"
+                        )
+                    time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+        else:
+            page = (
+                b"<html><body style='background:#111;color:#eee;text-align:center;font-family:sans-serif'>"
+                b"<h3>4WD Green Line Robot - Live View (camera | green mask)</h3>"
+                b"<img src='/stream' style='width:95%;max-width:960px'></body></html>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(page)
+
+
+def start_web(port):
+    ThreadingHTTPServer.daemon_threads = True
+    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(f"Live view: http://<pi-ip>:{port}", flush=True)
+
+
+# ---------------- main ----------------
+def main():
+    ap = argparse.ArgumentParser(description="4WD Green Line Follower Robot controller")
+    ap.add_argument("--camera", default="0", help="Camera index or V4L2 device path (default: 0)")
+    ap.add_argument("--port", default="auto", help="Arduino serial port or 'auto'")
+    ap.add_argument("--web", type=int, default=WEB_PORT, help="MJPEG live-view HTTP port (default: 8080)")
+    ap.add_argument("--dry-run", action="store_true", help="Run vision + live view without an Arduino connected")
+    a = ap.parse_args()
+    src = int(a.camera) if a.camera.isdigit() else a.camera
+
+    cam = Cam(src)
+    uno = DummyUno() if a.dry_run else Uno(a.port)
+    start_web(a.web)
+    print("Running. Ctrl+C to stop.", flush=True)
+    mode, recentre_start = "GO", 0.0
+    green_count, last_stamp = 0, 0.0
+    t_poll = t_print = 0.0
+    status = "starting"
+
+    try:
+        while True:
+            now = time.time()
+            frame, stamp = cam.read()
+            if now - t_poll > 0.15:
+                uno.poll()
+                t_poll = now
+            if frame is not None:
+                STATE["frame"] = frame
+            STATE["dist"] = uno.dist
+
+            if frame is None or now - stamp > FRAME_TIMEOUT_S:
+                uno.stop()
+                green_count = 0
+                mode = "GO"
+                status = "NO FRAME from camera - STOPPED"
+            elif uno.dist < STOP_CM:
+                uno.stop()
+                green_count = 0
+                mode = "GO"
+                status = f"OBSTACLE {uno.dist} cm - STOPPED"
+            elif stamp == last_stamp:
+                time.sleep(0.005)
+                continue
+            else:
+                last_stamp = stamp
+                found, err, mask = find_tape(frame)
+                STATE["mask"], STATE["err"] = mask, err
+                green_count = green_count + 1 if found else 0
+
+                if green_count < 2:
+                    uno.stop()
+                    mode = "GO"
+                    status = "NO GREEN - STOPPED"
+                elif mode == "GO":
+                    if abs(err) > OUT_TOL:
+                        uno.stop()
+                        mode = "RECENTRE"
+                        recentre_start = now
+                        status = f"OFF CENTRE error={err:+.0f} - STOP"
+                    else:
+                        corr = STEER_GAIN * err
+                        uno.move(FORWARD_PWM + corr, FORWARD_PWM - corr)
+                        status = f"ON TAPE - FORWARD error={err:+.0f}"
+                else:  # RECENTRE: tiny nudges, then look again
+                    if abs(err) <= IN_TOL:
+                        mode = "GO"
+                        status = f"CENTRED error={err:+.0f} - RESUMING"
+                    elif now - recentre_start > RECENTRE_TIMEOUT_S:
+                        uno.stop()
+                        status = "CANNOT RECENTRE - STOPPED"
+                    else:
+                        d = 1 if err > 0 else -1          # tape right -> turn right
+                        ms = int(min(100, 35 + 0.8 * abs(err)))
+                        uno.move(PIVOT_PWM * d, -PIVOT_PWM * d, ms)
+                        status = f"NUDGE error={err:+.0f} {'right' if d > 0 else 'left'}"
+                        STATE["status"] = status
+                        print(f"{status}  dist={uno.dist}cm", flush=True)
+                        time.sleep(ms / 1000 + SETTLE_S)
+                        continue
+
+            STATE["status"] = status
+            if now - t_print > 0.3:
+                print(f"{status}  dist={uno.dist}cm", flush=True)
+                t_print = now
+            time.sleep(0.01)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        uno.close()
+        cam.close()
+        print("Stopped.")
+
+
+if __name__ == "__main__":
+    main()
