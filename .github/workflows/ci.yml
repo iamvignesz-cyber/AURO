@@ -47,7 +47,7 @@ jobs:
           ruff check pi tests
           mypy pi
           bandit -r pi -c pyproject.toml
-          pip-audit --strict
+          pip-audit -r pi/requirements.txt --strict
       - name: Run pytest with >= 90% coverage gate
         run: pytest --cov=pi/robot --cov-report=term-missing --cov-fail-under=90
       - name: Run synthetic algorithm benchmark

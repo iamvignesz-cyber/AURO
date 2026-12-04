@@ -129,7 +129,7 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         # Ensure CI least-privilege permissions, pip-audit gate, and single-branch Dependabot config
         ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("permissions:", ci_yml)
-        self.assertIn("pip-audit", ci_yml)
+        self.assertIn("pip-audit -r pi/requirements.txt", ci_yml)
         dependabot_yml = (REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
         self.assertIn("open-pull-requests-limit: 0", dependabot_yml)
 
