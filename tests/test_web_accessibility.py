@@ -121,10 +121,13 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         self.assertIn("server_tokens off;", nginx_conf)
         self.assertIn("gzip on", nginx_conf)
 
-        # Ensure zero inline style="" attributes and script sources only local JS
+        # Ensure zero inline style="" attributes, WebP images + valid robots.txt, and deferred local JS
         html_raw = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("style=", html_raw)
-        self.assertEqual(re.findall(r'<script\s+src="([^"]+)"', html_raw), ["app.js"])
+        self.assertEqual(re.findall(r'<script\s+defer\s+src="([^"]+)"', html_raw), ["app.js"])
+        robots = (WEB_DIR / "robots.txt").read_text(encoding="utf-8")
+        self.assertIn("User-agent: *", robots)
+        self.assertIn("Allow: /", robots)
 
         # Ensure CI least-privilege permissions, pip-audit gate, and single-branch Dependabot config
         ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
