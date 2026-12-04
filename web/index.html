@@ -103,8 +103,12 @@
 
           <div class="toggle-row">
             <label><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
-            <button id="autoDemoBtn" class="btn-small" type="button">Auto-Drive Sweep</button>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button id="webcamBtn" class="btn-small" type="button">Use Laptop Webcam</button>
+              <button id="autoDemoBtn" class="btn-small" type="button">Auto-Drive Sweep</button>
+            </div>
           </div>
+          <video id="webcamFeed" autoplay playsinline muted style="display:none"></video>
 
           <div class="telemetry-box">
             <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
