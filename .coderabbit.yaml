@@ -1,0 +1,20 @@
+language: en-US
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "arduino/**/*.ino"
+      instructions: "Verify fail-safe sensor handling (-1 on missing echo), latched fault lockouts, strict serial parsing, and <=500ms motor watchdog."
+    - path: "pi/**/*.py"
+      instructions: "Verify strict typing, ROI buffer reuse, localhost-default HUD binding, token auth, and serial disconnect fail-safes."
+    - path: "web/**"
+      instructions: "Verify WCAG 2.2 AA accessibility, CSP/security headers, and clear separation from physical hardware."
+chat:
+  auto_reply: true

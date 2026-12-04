@@ -1,0 +1,23 @@
+name: Deploy to Cloud Run
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy web showcase to Cloud Run
+        run: |
+          gcloud run deploy meta-monkey-demo \
+            --source web \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --region asia-south1 \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080
