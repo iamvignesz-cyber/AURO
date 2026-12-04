@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meta Monkey — 4WD Green Line Following Robot | Live Hardware Demo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="dot"></span>
+        <strong>META MONKEY</strong>
+        <span class="pill">4WD HARDWARE ROBOT</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#video-demo">Demo Video</a>
+        <a href="#simulator">Live Vision Sim</a>
+        <a href="#hardware">A–Z Hardware</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a class="btn-outline" href="https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY" target="_blank" rel="noopener">GitHub Repo ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO + VIDEO DEMO -->
+    <section id="video-demo" class="hero container">
+      <div class="hero-copy">
+        <span class="eyebrow">VIT — CLASH OF COMMITS · MAJOR LEAGUE HACKING</span>
+        <h1>Autonomous 4WD Green Line Following Robot</h1>
+        <p class="lead">
+          Split-compute embedded hardware architecture pairing a <strong>Raspberry Pi 4</strong> (OpenCV HSV dual-band centroid vision + <code>:8080</code> MJPEG HUD) with an <strong>Arduino Uno</strong> real-time motor &amp; ultrasonic safety slave (L298N H-bridge, 4× BO motors, 3S 18650 pack, HC-SR04).
+        </p>
+
+        <div class="hero-kpis">
+          <div class="kpi">
+            <span class="kpi-val">0.69 ms</span>
+            <span class="kpi-lbl">Vision Latency (1,440 FPS)</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-val">0.00 px</span>
+            <span class="kpi-lbl">Centroid Error (±110 px)</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-val">&lt; 20 cm</span>
+            <span class="kpi-lbl">2-Hit Ultrasonic Lockout</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-val">115200</span>
+            <span class="kpi-lbl">Baud Serial Watchdog</span>
+          </div>
+        </div>
+
+        <div class="chapter-bar">
+          <span>Jump to Video Chapter:</span>
+          <button class="chip" data-seek="0">1. Assembled Hardware</button>
+          <button class="chip" data-seek="4.5">2. Chassis &amp; Motors</button>
+          <button class="chip" data-seek="10.5">3. Live Vision &amp; Obstacle Stop</button>
+          <button class="chip" data-seek="22.5">4. Benchmarks</button>
+        </div>
+      </div>
+
+      <div class="hero-video-card">
+        <video id="demoVideo" controls autoplay muted loop playsinline poster="images/assembled-hardware.jpg">
+          <source src="demo.mp4" type="video/mp4" />
+          Your browser does not support HTML5 video.
+        </video>
+        <div class="video-caption">
+          <span><strong>demo.mp4</strong> · 1280×720 H.264 · Hardware Walkthrough + Real <code>green_go.py</code> OpenCV HUD</span>
+          <a href="demo.mp4" download>Download MP4 ↓</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE LIVE VISION & 4WD KINEMATICS SIMULATOR -->
+    <section id="simulator" class="section container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">INTERACTIVE HARDWARE-IN-THE-LOOP SIMULATOR</span>
+          <h2>Test the Exact <code>pi/green_go.py</code> Vision &amp; Motor FSM Live</h2>
+        </div>
+        <p class="section-sub">Drag the tape offset or obstacle distance slider to inspect the real dual-band centroid formula, HSV binary mask, Arduino serial packet, and 4WD PWM outputs.</p>
+      </div>
+
+      <div class="sim-grid">
+        <div class="sim-controls card">
+          <label for="tapeOffset">
+            Tape Lateral Offset: <strong id="offsetReadout">+0 px</strong>
+          </label>
+          <input id="tapeOffset" type="range" min="-120" max="120" value="0" />
+
+          <label for="tapeCurve">
+            Far-Band Lookahead Curve: <strong id="curveReadout">+0 px</strong>
+          </label>
+          <input id="tapeCurve" type="range" min="-60" max="60" value="0" />
+
+          <label for="obstacleDist">
+            HC-SR04 Ultrasonic Distance: <strong id="distReadout">85 cm</strong>
+          </label>
+          <input id="obstacleDist" type="range" min="5" max="150" value="85" />
+
+          <div class="toggle-row">
+            <label><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
+            <button id="autoDemoBtn" class="btn-small" type="button">Auto-Drive Sweep</button>
+          </div>
+
+          <div class="telemetry-box">
+            <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
+            <div><span>FSM State</span><strong id="simState" class="ok">ON TAPE - FORWARD</strong></div>
+            <div><span>Serial Command (Pi → Uno)</span><code id="simSerial">M,150,150,200</code></div>
+            <div><span>Left / Right 4WD PWM</span><strong id="simPwm">L: 150 | R: 150</strong></div>
+          </div>
+        </div>
+
+        <div class="sim-canvas-wrap card">
+          <canvas id="hudCanvas" width="640" height="240"></canvas>
+          <div class="canvas-legend">
+            <span>Left: 320×240 Camera Feed (Far y=90..170, Near y=170..240)</span>
+            <span>Right: HSV Green Mask (<code>H:35..95</code>)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- A-TO-Z HARDWARE ARCHITECTURE & GALLERY -->
+    <section id="hardware" class="section container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">A-TO-Z HARDWARE ENGINEERING</span>
+          <h2>Complete Bill of Materials, Dual-Rail Power &amp; Pinout</h2>
+        </div>
+        <a class="btn-outline" href="https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/blob/main/docs/HARDWARE_A_TO_Z.md" target="_blank" rel="noopener">Read Full HARDWARE_A_TO_Z.md ↗</a>
+      </div>
+
+      <div class="gallery-grid">
+        <figure class="card photo-card">
+          <img src="images/assembled-hardware.jpg" alt="Assembled 4WD robot hardware on workbench" />
+          <figcaption><strong>Full Hardware Stack</strong> — Logitech C270, L298N, 3×18650 Pack, Pi 4, Uno, HC-SR04 &amp; Green Tape</figcaption>
+        </figure>
+        <figure class="card photo-card">
+          <img src="images/chassis-top.jpg" alt="4WD acrylic chassis top deck" />
+          <figcaption><strong>Top Deck &amp; Routing</strong> — Central cutout slots isolate motor leads from electronics</figcaption>
+        </figure>
+        <figure class="card photo-card">
+          <img src="images/chassis-front.jpg" alt="4WD chassis front clearance with brass standoffs" />
+          <figcaption><strong>Brass Standoff Frame</strong> — Rigid 2-tier clearance separating lower drive bay</figcaption>
+        </figure>
+        <figure class="card photo-card">
+          <img src="images/motors-side.jpg" alt="Side view of dual BO motors" />
+          <figcaption><strong>4WD BO Motor Pairs</strong> — Left &amp; right pairs wired in parallel to L298N <code>OUT1..4</code></figcaption>
+        </figure>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <h3>Power Distribution &amp; Grounding</h3>
+          <ul class="spec-list">
+            <li><strong>Motor Rail:</strong> 3× 18650 Li-ion pack (<code>~11.1V–12.6V</code>) → L298N <code>+12V</code> &amp; <code>GND</code>.</li>
+            <li><strong>Compute Rail:</strong> Isolated <code>5V</code> USB power bank → Raspberry Pi 4 (prevents brownouts on 4WD skid-steer spikes).</li>
+            <li><strong>Common Ground:</strong> 3S Battery <code>(-)</code>, L298N <code>GND</code>, and Arduino Uno <code>GND</code> tied together.</li>
+            <li><strong>Deadband Floor:</strong> <code>MIN_PWM = 130</code> &amp; <code>PIVOT_PWM = 135</code> overcome 4WD lateral tire scrub.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>Arduino Uno &amp; L298N Pin Matrix</h3>
+          <table class="pin-table">
+            <thead><tr><th>Signal</th><th>Uno Pin</th><th>Hardware Connection</th></tr></thead>
+            <tbody>
+              <tr><td><code>ENA / ENB</code></td><td><code>D5 / D6</code></td><td>L298N Left / Right PWM (jumper caps removed)</td></tr>
+              <tr><td><code>IN1 / IN2</code></td><td><code>D7 / D8</code></td><td>L298N Left-pair direction (<code>OUT1/OUT2</code>)</td></tr>
+              <tr><td><code>IN3 / IN4</code></td><td><code>D9 / D10</code></td><td>L298N Right-pair direction (<code>OUT3/OUT4</code>)</td></tr>
+              <tr><td><code>ECHO / TRIG</code></td><td><code>D11 / D12</code></td><td>HC-SR04 Ultrasonic (<code>60 ms</code> poll, <code>&lt; 20 cm</code> stop)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENCHMARKS -->
+    <section id="benchmarks" class="section container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">REPRODUCIBLE BENCHMARKS &amp; CI</span>
+          <h2>Measured Latency, Accuracy &amp; Hardware-in-the-Loop Tests</h2>
+        </div>
+        <a class="btn-outline" href="https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions" target="_blank" rel="noopener">GitHub Actions CI (Passing) ↗</a>
+      </div>
+
+      <div class="bench-grid">
+        <div class="card bench-card">
+          <h3>Pipeline Throughput (500 Iterations)</h3>
+          <div class="bar-row">
+            <span>WSL Linux Vision (<code>0.694 ms</code>)</span>
+            <div class="bar"><div style="width:94%">1,440 FPS</div></div>
+          </div>
+          <div class="bar-row">
+            <span>WSL Linux HUD JPEG (<code>0.686 ms</code>)</span>
+            <div class="bar"><div style="width:95%">1,458 FPS</div></div>
+          </div>
+          <div class="bar-row">
+            <span>Windows Vision (<code>0.551 ms</code>)</span>
+            <div class="bar"><div style="width:98%">1,814 FPS</div></div>
+          </div>
+          <div class="bar-row">
+            <span>Combined Pi Pipeline Budget (<code>30 FPS = 33.3 ms</code>)</span>
+            <div class="bar"><div style="width:99%">1.38 ms (&lt; 4.2% CPU budget)</div></div>
+          </div>
+        </div>
+
+        <div class="card bench-card">
+          <h3>PTY Serial + MJPEG Verification</h3>
+          <ul class="spec-list">
+            <li><strong>Handshake:</strong> <code>P</code> → <code>PONG</code> verified at <code>115200</code> baud.</li>
+            <li><strong>Forward &amp; Trim:</strong> <code>46× M,149,150,200</code> packets emitted cleanly on centred tape.</li>
+            <li><strong>Pivot Recovery:</strong> <code>+80 px</code> shift triggered <code>3× M,135,-135,...</code> nudges and resumed <code>GO</code>.</li>
+            <li><strong>Safety Stops:</strong> <code>D,12</code> triggered immediate <code>OBSTACLE 12 cm - STOPPED</code> + <code>S</code>; missing tape &amp; camera stall triggered <code>S</code>.</li>
+            <li><strong>Sweep Accuracy:</strong> <code>0.00 px</code> max centroid error across <code>[-110, +110] px</code> with <code>11/11</code> FSM modes exact.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>Meta Monkey · VIT — Clash of Commits (Major League Hacking)</span>
+    <a href="https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY" target="_blank" rel="noopener">github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

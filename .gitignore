@@ -9,3 +9,6 @@ mlenv/
 .venv/
 venv/
 .DS_Store
+.vercel/
+.vercel
+.env*

@@ -1,6 +1,8 @@
 # Meta Monkey — 4WD Green Line Following Robot
 
-> Built for **VIT — Clash of Commits (Major League Hacking)**
+> Built for **VIT — Clash of Commits (Major League Hacking)**  
+> **Live Hardware Demo & Interactive Simulator:** https://meta-monkey-4wd-robot.vercel.app  
+> **Demo Video (H.264 MP4):** https://meta-monkey-4wd-robot.vercel.app/demo.mp4
 
 ![Full assembled 4WD robot hardware — chassis, Logitech C270 webcam, L298N driver, 3S 18650 battery, Raspberry Pi 4, Arduino Uno, HC-SR04, and green tape](docs/images/assembled-hardware.jpg)
 
@@ -129,10 +131,17 @@ VIT---CLASH-OF-COMMITS---META-MONKEY/
 │   ├── HARDWARE_A_TO_Z.md           # Complete A-to-Z hardware, power, wiring & tuning guide
 │   ├── BENCHMARKS.md                # Latency, accuracy sweep, and HIL test report
 │   └── images/                      # Hardware assembly & chassis build photos
+├── web/
+│   ├── index.html                   # Live Vercel showcase & interactive green_go.py simulator
+│   ├── styles.css
+│   ├── app.js
+│   ├── demo.mp4                     # 1280x720 H.264 hardware + OpenCV HUD demo video
+│   └── images/                      # Static assets for Vercel deployment
 ├── tests/
 │   ├── test_green_go.py             # Vision, PWM, and live MJPEG HUD unit tests
 │   └── benchmark.py                 # Reproducible latency & lateral-error benchmark suite
 ├── .github/workflows/ci.yml         # Automated syntax, unit test & benchmark CI
+├── vercel.json                      # Vercel static deployment config (outputDirectory: web)
 ├── .gitattributes                   # Enforces LF line endings for shell/code files
 ├── .gitignore
 └── README.md
