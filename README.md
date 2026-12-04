@@ -1,10 +1,12 @@
 # Meta Monkey — 4WD Green Line Following Robot
 
 [![CI](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml/badge.svg)](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-90%25%2B-brightgreen)](CHECKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
 > Built for **VIT — Clash of Commits (Major League Hacking / IEEE RAS)**  
-> **Browser Vision Simulator & Video Showcase (Client-Side Simulation — Not Physical Hardware Control):** https://meta-monkey-4wd-robot.vercel.app  
+> **Interactive Simulator & Video Showcase (Client-Side Simulation — Not Physical Hardware Control):** https://meta-monkey-4wd-robot.vercel.app  
+> **Cloud Run URL:** `TO BE DEPLOYED via gcloud run deploy --source web` (see [DEPLOY.md](DEPLOY.md))  
 > **Narrated Demo Video (H.264 + AAC + WebVTT Captions):** https://meta-monkey-4wd-robot.vercel.app/demo.mp4
 
 ![Full assembled 4WD robot hardware — chassis, Logitech C270 webcam, L298N driver, 3S 18650 battery, Raspberry Pi 4, Arduino Uno, HC-SR04, and green tape](docs/images/assembled-hardware.jpg)
@@ -36,6 +38,7 @@
 
 - [**Complete A-to-Z Hardware Engineering Guide**](docs/HARDWARE_A_TO_Z.md) — BOM, dual-rail power schematic, Arduino `D5..D12` pinout, 4WD parallel motor wiring, and calibration steps.
 - [**Benchmarks & Verification Methodology**](docs/BENCHMARKS.md) — Synthetic compute budget vs. real `30 FPS` camera ceiling, C++ firmware tests, Python unit tests, PTY serial integration, and pending physical track checks.
+- [**Security Policy**](SECURITY.md) | [**Deployment Guide**](DEPLOY.md) | [**Verification Log**](CHECKS.md) | [**Troubleshooting & Contributing**](CONTRIBUTING.md)
 
 | Top Deck & Wiring | Front Clearance & Standoffs | Underside Bay | Dual BO Motors |
 | :---: | :---: | :---: | :---: |
