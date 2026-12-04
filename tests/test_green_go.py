@@ -381,6 +381,15 @@ class VisionAndControlTests(unittest.TestCase):
             run_loop(cam, uno, tracker, pid, cfg, max_iterations=1)
             self.assertIn("SERIAL DISCONNECTED", STATE["status"])
 
+        # Exercise main() wiring and KeyboardInterrupt clean shutdown
+        with mock.patch("robot.main.Cam", return_value=cam), \
+             mock.patch("robot.main.run_loop", side_effect=KeyboardInterrupt), \
+             mock.patch("robot.main.start_hud_server") as mock_srv:
+            cam.close = mock.MagicMock()  # type: ignore[attr-defined]
+            green_go.main(["--dry-run", "--web", "18123"])
+            mock_srv.assert_called_once()
+            cam.close.assert_called_once()
+
 
 class PropertyFuzzTests(unittest.TestCase):
     @given(st.text(max_size=120))

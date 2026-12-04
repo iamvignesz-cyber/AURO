@@ -1,0 +1,121 @@
+"""Automated HTML semantic, accessibility (WCAG 2.2 AA), and security-header tests."""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import unittest
+from html.parser import HTMLParser
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+WEB_DIR = REPO_ROOT / "web"
+
+
+class SemanticAuditParser(HTMLParser):
+    """Collect landmarks, headings, images, inputs, buttons, and media tracks."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.html_lang: str | None = None
+        self.landmarks: set[str] = set()
+        self.h1_count = 0
+        self.headings: list[int] = []
+        self.imgs: list[dict[str, str]] = []
+        self.inputs: list[dict[str, str]] = []
+        self.labels_for: set[str] = set()
+        self.has_skip_link = False
+        self.has_captions_track = False
+        self.has_aria_live = False
+        self.links: list[dict[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k: (v or "") for k, v in attrs}
+        if tag == "html":
+            self.html_lang = attr_map.get("lang")
+        if tag in ("header", "nav", "main", "footer"):
+            self.landmarks.add(tag)
+        if tag in ("h1", "h2", "h3", "h4"):
+            level = int(tag[1])
+            self.headings.append(level)
+            if level == 1:
+                self.h1_count += 1
+        if tag == "img":
+            self.imgs.append(attr_map)
+        if tag == "input":
+            self.inputs.append(attr_map)
+        if tag == "label" and "for" in attr_map:
+            self.labels_for.add(attr_map["for"])
+        if tag == "a":
+            self.links.append(attr_map)
+            if "skip-link" in attr_map.get("class", ""):
+                self.has_skip_link = True
+        if tag == "track" and attr_map.get("kind") == "captions":
+            self.has_captions_track = True
+        if "aria-live" in attr_map:
+            self.has_aria_live = True
+
+
+class WebAccessibilityAndSecurityTests(unittest.TestCase):
+    def test_html_semantics_wcag_landmarks_and_captions(self) -> None:
+        html_text = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        parser = SemanticAuditParser()
+        parser.feed(html_text)
+
+        self.assertEqual(parser.html_lang, "en")
+        self.assertEqual(parser.landmarks, {"header", "nav", "main", "footer"})
+        self.assertEqual(parser.h1_count, 1)
+        self.assertTrue(parser.has_skip_link)
+        self.assertTrue(parser.has_captions_track)
+        self.assertTrue(parser.has_aria_live)
+
+        # Heading levels never skip more than +1 (e.g. h1 -> h3)
+        for prev, curr in zip(parser.headings, parser.headings[1:], strict=False):
+            self.assertLessEqual(curr - prev, 1, f"Heading skip h{prev} -> h{curr}")
+
+        # Every image has meaningful alt text and explicit dimensions
+        self.assertGreaterEqual(len(parser.imgs), 5)
+        for img in parser.imgs:
+            self.assertTrue(len(img.get("alt", "").strip()) >= 8)
+            self.assertTrue(img.get("width") and img.get("height"))
+
+        # Every range input has matching <label for=...> or wrapping label + aria-valuenow
+        for inp in parser.inputs:
+            if inp.get("type") == "range":
+                self.assertIn(inp.get("id"), parser.labels_for)
+                self.assertIn("aria-valuenow", inp)
+
+        # External links open with noopener noreferrer
+        for link in parser.links:
+            if link.get("target") == "_blank":
+                rel = link.get("rel", "")
+                self.assertIn("noopener", rel)
+                self.assertIn("noreferrer", rel)
+
+        # Captions file exists and starts with WEBVTT
+        vtt = (WEB_DIR / "captions.vtt").read_text(encoding="utf-8")
+        self.assertTrue(vtt.startswith("WEBVTT"))
+
+    def test_css_a11y_rules_and_security_configs(self) -> None:
+        css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
+        self.assertIn(":focus-visible", css)
+        self.assertIn("prefers-reduced-motion", css)
+        self.assertIn("prefers-color-scheme: light", css)
+        self.assertIn("min-height: 44px", css)
+
+        vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
+        hdrs = {h["key"]: h["value"] for block in vercel_cfg["headers"] for h in block["headers"]}
+        self.assertIn("Content-Security-Policy", hdrs)
+        self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(hdrs["X-Frame-Options"], "DENY")
+        self.assertEqual(hdrs["Permissions-Policy"], "camera=(self)")
+
+        nginx_conf = (WEB_DIR / "nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("Content-Security-Policy", nginx_conf)
+        self.assertIn("gzip on", nginx_conf)
+
+        # Ensure script sources only local JS
+        self.assertEqual(re.findall(r'<script\s+src="([^"]+)"', (WEB_DIR / "index.html").read_text(encoding="utf-8")), ["app.js"])
+
+
+if __name__ == "__main__":
+    unittest.main()
