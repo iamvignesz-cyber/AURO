@@ -18,6 +18,32 @@ document.querySelectorAll("[data-seek]").forEach((btn) => {
   });
 });
 
+// Real-World Scenario Presets
+const PRESETS = {
+  forward: { offset: 12, curve: 18, dist: 85, visible: true },
+  drift: { offset: 72, curve: 35, dist: 85, visible: true },
+  obstacle: { offset: 0, curve: 0, dist: 12, visible: true },
+  lost: { offset: 0, curve: 0, dist: 85, visible: false },
+};
+document.querySelectorAll("[data-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const p = PRESETS[btn.getAttribute("data-preset")];
+    if (!p) return;
+    if (webcamStream) stopWebcam();
+    if (sweepTimer) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+      autoBtn.textContent = "Auto-Drive Sweep";
+    }
+    fsmMode = "GO";
+    offsetEl.value = p.offset;
+    curveEl.value = p.curve;
+    distEl.value = p.dist;
+    presentEl.checked = p.visible;
+    updateSyntheticSim();
+  });
+});
+
 // Interactive green_go.py Vision + Arduino FSM Simulator (Synthetic + Real Laptop Webcam)
 const offsetEl = document.getElementById("tapeOffset");
 const curveEl = document.getElementById("tapeCurve");

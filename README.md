@@ -16,6 +16,17 @@ Instead of traditional bottom-mounted IR sensor arrays that struggle with colore
 
 ---
 
+## Why Vision Over IR & Real-World Applications
+
+Traditional bottom-mounted IR arrays fail on colored floor tape, glossy surfaces, and uneven indoor glare—while buried magnetic guidewires cost thousands to reroute. Meta Monkey uses peel-and-stick green tape + a USB webcam + an Arduino ultrasonic safety slave so routes can be changed in minutes:
+
+- **Warehouse & Logistics AGVs**: Autonomous tote carriers following green aisle lanes between racks, halting immediately when workers step within `< 20 cm`.
+- **Hospital & Pharmacy Delivery Carts**: Smooth curved-corridor navigation across glossy floors without RF interference.
+- **Smart Factory Assembly Lanes**: Reconfigurable floor routing between manufacturing cells with remote `:8080` browser HUD monitoring.
+- **Smart Greenhouse & Lab Haulage Rovers**: Manual `v4l2-ctl` exposure lock stabilizes green segmentation under shifting ambient daylight.
+
+---
+
 ## Key Hardware & Firmware Capabilities
 
 - **4WD Differential / Skid-Steer Propulsion**: Four yellow BO geared DC motors mounted in a double-deck laser-cut acrylic chassis (`OUT1/OUT2` driving the left pair in parallel; `OUT3/OUT4` driving the right pair in parallel).

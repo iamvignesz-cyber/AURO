@@ -113,7 +113,8 @@ class Uno:
 
     def poll(self):
         self.ser.write(b"D\n")
-        for line in self.ser.read(200).decode(errors="ignore").splitlines():
+        n_bytes = max(200, getattr(self.ser, "in_waiting", 0))
+        for line in self.ser.read(n_bytes).decode(errors="ignore").splitlines():
             if line.startswith("D,"):
                 try:
                     self.dist = int(line[2:])
