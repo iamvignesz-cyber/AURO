@@ -174,7 +174,7 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
   display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.9rem; margin-bottom: 1.25rem;
 }
 .usecase-grid {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;
 }
 .usecase-card p { margin: 0; font-size: 0.88rem; color: var(--muted); }
 .uc-tag {

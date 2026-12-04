@@ -158,33 +158,55 @@
     <section id="real-world" class="section container">
       <div class="section-head">
         <div>
-          <span class="eyebrow">WHY IT IS NEEDED &amp; WHERE IT IS USED</span>
-          <h2>Real-World Industrial &amp; Commercial Applications</h2>
+          <span class="eyebrow">INNOVATION, NOVELTY &amp; WHERE IT DIFFERS</span>
+          <h2>6 Real-World Deployments &amp; No-BS Engineering Comparison</h2>
         </div>
-        <p class="section-sub">Traditional IR sensors fail on colored tape, glossy concrete, and glare—while buried magnetic wires cost thousands to reroute. Low-cost OpenCV + safety-MCU bots solve both.</p>
+        <p class="section-sub">Traditional IR arrays fail on colored tape and glossy glare, while buried guidewires cost thousands to reroute. Meta Monkey pairs ROI-only OpenCV vision with a deterministic AVR safety slave.</p>
       </div>
 
       <div class="usecase-grid">
         <article class="card usecase-card">
-          <span class="uc-tag">WAREHOUSE &amp; LOGISTICS</span>
-          <h3>Autonomous Guided Vehicles (AGVs)</h3>
-          <p>Guides tote carriers along green aisle tape between storage racks in e-commerce hubs, halting instantly via HC-SR04 when workers step within <code>20 cm</code>.</p>
+          <span class="uc-tag">1. WAREHOUSE &amp; LOGISTICS</span>
+          <h3>Autonomous Tote AGVs</h3>
+          <p>Guides carts along peel-and-stick green aisle lanes; latches <code>FAULT_OBSTACLE</code> when workers step within <code>20 cm</code> until explicit <code>R</code> reset. <em>Limit:</em> single sonar misses low pallet forks.</p>
         </article>
         <article class="card usecase-card">
-          <span class="uc-tag">HEALTHCARE</span>
-          <h3>Hospital &amp; Pharmacy Supply Carts</h3>
-          <p>Navigates glossy hospital corridors and curved ward intersections using peel-and-stick colored lanes without interfering with RF medical equipment.</p>
+          <span class="uc-tag">2. HEALTHCARE</span>
+          <h3>Hospital Pharmacy Carts</h3>
+          <p>Zero-RF optical guidance navigates glossy hospital corridors and smooth curves without interfering with clinical equipment. <em>Limit:</em> wet-floor glare needs venue HSV calibration.</p>
         </article>
         <article class="card usecase-card">
-          <span class="uc-tag">SMART MANUFACTURING</span>
-          <h3>Reconfigurable Assembly Lanes</h3>
-          <p>Production lines can reroute component carts between work cells in minutes using tape—while ops monitor fleets remotely via the <code>:8080</code> live HUD.</p>
+          <span class="uc-tag">3. SMART MANUFACTURING</span>
+          <h3>Reconfigurable Work Cells</h3>
+          <p>Reroutes assembly supply carts in 5 minutes with tape instead of cutting concrete for inductive wires; <code>:8080</code> token-protected HUD monitors lines remotely.</p>
         </article>
         <article class="card usecase-card">
-          <span class="uc-tag">AGRITECH &amp; CAMPUSES</span>
-          <h3>Greenhouse &amp; Lab Haulage Rovers</h3>
-          <p>Locks webcam manual exposure via <code>v4l2-ctl</code> so green guide stripes stay segmented reliably even under changing indoor/greenhouse lighting.</p>
+          <span class="uc-tag">4. AGRITECH</span>
+          <h3>Greenhouse Row Rovers</h3>
+          <p>Manual <code>v4l2-ctl</code> exposure lock stabilizes green segmentation under shifting ambient daylight. <em>Limit:</em> low hanging foliage requires downward camera pitch.</p>
         </article>
+        <article class="card usecase-card">
+          <span class="uc-tag">5. CAMPUS &amp; LIBRARIES</span>
+          <h3>Book &amp; Mailroom Shuttles</h3>
+          <p>Sub-<code>$120</code> open-hardware BOM with isolated <code>5 V</code> Pi bank + <code>3S</code> motor pack prevents brownouts across frequent start/stop cycles.</p>
+        </article>
+        <article class="card usecase-card">
+          <span class="uc-tag">6. COLD STORAGE</span>
+          <h3>Dark-Aisle Inspection Bots</h3>
+          <p>Featureless concrete aisles defeat visual SLAM; an onboard LED bar + locked HSV thresholds maintain deterministic lane tracking where SLAM drifts.</p>
+        </article>
+      </div>
+
+      <div class="card" style="margin-top:1.25rem;overflow-x:auto;">
+        <h3>Where Meta Monkey Differs (Comparison Matrix)</h3>
+        <table class="pin-table">
+          <thead><tr><th>Capability</th><th>Bottom IR Array</th><th>Buried Inductive Wire</th><th>LiDAR / ROS SLAM</th><th>Meta Monkey (Ours)</th></tr></thead>
+          <tbody>
+            <tr><td>Colored Tape &amp; Glare</td><td>Fails on green contrast</td><td>N/A (floor trench)</td><td>Works (heavy compute)</td><td><strong>ROI HSV + Connected Components</strong></td></tr>
+            <tr><td>OS Hang / Sensor Fault</td><td>No hardware latch</td><td>Industrial PLC</td><td>Depends on node watchdog</td><td><strong>500 ms AVR Watchdog + <code>-1</code> Fail-Safe</strong></td></tr>
+            <tr><td>Rerouting Cost &amp; BOM</td><td><code>&lt;$5</code> tape / <code>~$25</code> bot</td><td><code>$2,000+</code> floor work</td><td><code>$400–$1,200+</code> BOM</td><td><strong><code>&lt;$5</code> tape / <code>~$110</code> split-compute BOM</strong></td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
