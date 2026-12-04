@@ -42,11 +42,12 @@ const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const W = 320, H = 240;
 const NEAR_TOP = 170, NEAR_BOT = 240, FAR_TOP = 90, FAR_BOT = 170;
 const MIN_PIXELS = 300, BAND_MIN = 60;
-const OUT_TOL = 30, FORWARD_PWM = 150, STEER_GAIN = 0.12, PIVOT_PWM = 135, MIN_PWM = 130, STOP_CM = 20;
+const OUT_TOL = 30, IN_TOL = 15, FORWARD_PWM = 150, STEER_GAIN = 0.12, PIVOT_PWM = 135, MIN_PWM = 130, STOP_CM = 20;
 
 let webcamStream = null;
 let webcamRaf = null;
 let sweepTimer = null;
+let fsmMode = "GO";
 
 function clampPwm(v) {
   v = Math.max(-255, Math.min(255, Math.round(v)));
@@ -103,35 +104,57 @@ function applyFsmAndHud(found, err, dist) {
 
   let status, serialCmd, lPwm = 0, rPwm = 0, cls = "ok";
   if (dist < STOP_CM) {
+    fsmMode = "GO";
     status = `OBSTACLE ${dist} cm - STOPPED`;
     serialCmd = "S";
     cls = "danger";
   } else if (!found) {
+    fsmMode = "GO";
     status = "NO GREEN - STOPPED";
     serialCmd = "S";
     cls = "danger";
-  } else if (Math.abs(err) > OUT_TOL) {
-    const d = err > 0 ? 1 : -1;
-    const ms = Math.min(100, Math.round(35 + 0.8 * Math.abs(err)));
-    lPwm = PIVOT_PWM * d;
-    rPwm = -PIVOT_PWM * d;
-    status = `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${d > 0 ? "right" : "left"}`;
-    serialCmd = `M,${lPwm},${rPwm},${ms}`;
-    cls = "warn";
+  } else if (fsmMode === "GO") {
+    if (Math.abs(err) > OUT_TOL) {
+      fsmMode = "RECENTRE";
+      status = `OFF CENTRE error=${err >= 0 ? "+" : ""}${Math.round(err)} - STOP`;
+      serialCmd = "S";
+      cls = "warn";
+    } else {
+      const corr = STEER_GAIN * err;
+      lPwm = clampPwm(FORWARD_PWM + corr);
+      rPwm = clampPwm(FORWARD_PWM - corr);
+      status = `ON TAPE - FORWARD error=${err >= 0 ? "+" : ""}${Math.round(err)}`;
+      serialCmd = `M,${lPwm},${rPwm},200`;
+      cls = "ok";
+    }
   } else {
-    const corr = STEER_GAIN * err;
-    lPwm = clampPwm(FORWARD_PWM + corr);
-    rPwm = clampPwm(FORWARD_PWM - corr);
-    status = `ON TAPE - FORWARD error=${err >= 0 ? "+" : ""}${Math.round(err)}`;
-    serialCmd = `M,${lPwm},${rPwm},200`;
-    cls = "ok";
+    if (Math.abs(err) <= IN_TOL) {
+      fsmMode = "GO";
+      const corr = STEER_GAIN * err;
+      lPwm = clampPwm(FORWARD_PWM + corr);
+      rPwm = clampPwm(FORWARD_PWM - corr);
+      status = `CENTRED error=${err >= 0 ? "+" : ""}${Math.round(err)} - RESUMING`;
+      serialCmd = `M,${lPwm},${rPwm},200`;
+      cls = "ok";
+    } else {
+      const d = err > 0 ? 1 : -1;
+      const ms = Math.min(100, Math.round(35 + 0.8 * Math.abs(err)));
+      lPwm = PIVOT_PWM * d;
+      rPwm = -PIVOT_PWM * d;
+      status = `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${d > 0 ? "right" : "left"}`;
+      serialCmd = `M,${lPwm},${rPwm},${ms}`;
+      cls = "warn";
+    }
   }
 
+  ctx.fillStyle = "rgba(8, 12, 18, 0.72)";
+  ctx.fillRect(0, 0, W, 26);
+  ctx.fillRect(0, H - 26, W, 26);
   ctx.font = "bold 12px monospace";
-  ctx.fillStyle = "#00ff66";
-  ctx.fillText(status, 8, 18);
+  ctx.fillStyle = cls === "danger" ? "#f87171" : (cls === "warn" ? "#fbbf24" : "#00ff66");
+  ctx.fillText(status, 8, 17);
   ctx.fillStyle = "#fde047";
-  ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px  dist=${dist}cm`, 8, H - 10);
+  ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px  dist=${dist}cm`, 8, H - 9);
 
   simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
   simState.textContent = status;
@@ -242,6 +265,10 @@ webcamBtn.addEventListener("click", async () => {
     clearInterval(sweepTimer);
     sweepTimer = null;
     autoBtn.textContent = "Auto-Drive Sweep";
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert("Webcam API requires HTTPS or localhost in a modern browser.");
+    return;
   }
   try {
     webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 }, audio: false });

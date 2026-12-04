@@ -53,6 +53,22 @@ class VisionAndControlTests(unittest.TestCase):
         self.assertTrue(found_left)
         self.assertLess(err_left, -65.0)
 
+    def test_find_tape_partial_band_and_dummy_uno(self):
+        # Tape visible only in the near band still computes valid error
+        frame = make_tape_frame(None)
+        cx = green_go.W // 2 + 40
+        frame[green_go.NEAR_TOP:green_go.NEAR_BOT, cx - 14:cx + 15] = (40, 200, 40)
+        found, err, _ = green_go.find_tape(frame)
+        self.assertTrue(found)
+        self.assertAlmostEqual(err, 40.0, delta=1.5)
+
+        dummy = green_go.DummyUno()
+        self.assertEqual(dummy.dist, 200)
+        dummy.move(150, 150, 200)
+        dummy.poll()
+        dummy.stop()
+        dummy.close()
+
     def test_render_and_mjpeg_http_server(self):
         frame = make_tape_frame(green_go.W // 2)
         found, err, mask = green_go.find_tape(frame)

@@ -224,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
                             + jpg
                             + b"\r\n"
                         )
+                        self.wfile.flush()
                     time.sleep(0.1)
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
@@ -256,14 +257,19 @@ def main():
     a = ap.parse_args()
     src = int(a.camera) if a.camera.isdigit() else a.camera
 
-    cam = Cam(src)
     uno = DummyUno() if a.dry_run else Uno(a.port)
+    try:
+        cam = Cam(src)
+    except SystemExit:
+        uno.close()
+        raise
     start_web(a.web)
     print("Running. Ctrl+C to stop.", flush=True)
     mode, recentre_start = "GO", 0.0
     green_count, last_stamp = 0, 0.0
     t_poll = t_print = 0.0
     status = "starting"
+    last_tag = ""
 
     try:
         while True:
@@ -327,9 +333,11 @@ def main():
                         continue
 
             STATE["status"] = status
-            if now - t_print > 0.3:
+            tag = status.split(" error=")[0]
+            if tag != last_tag or now - t_print > 0.3:
                 print(f"{status}  dist={uno.dist}cm", flush=True)
                 t_print = now
+                last_tag = tag
             time.sleep(0.01)
     except KeyboardInterrupt:
         pass
