@@ -1,7 +1,7 @@
 # Meta Monkey — 4WD Green Line Following Robot
 
-[![CI](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml/badge.svg)](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/codeql.yml/badge.svg)](https://github.com/priyanrajj-hub/VIT---CLASH-OF-COMMITS---META-MONKEY/actions/workflows/codeql.yml)
+[![CI](https://github.com/iamvignesz-cyber/AURO/actions/workflows/ci.yml/badge.svg)](https://github.com/iamvignesz-cyber/AURO/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/iamvignesz-cyber/AURO/actions/workflows/codeql.yml/badge.svg)](https://github.com/iamvignesz-cyber/AURO/actions/workflows/codeql.yml)
 [![Coverage](https://img.shields.io/badge/coverage-93%25-brightgreen)](CHECKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 

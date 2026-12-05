@@ -76,7 +76,7 @@ class VisionTracker:
         out_mask: NDArray[np.uint8] | None = None
         if copy_full_mask:
             self._full_mask[self.roi_top : self.roi_bot, :] = self._mask_roi
-            out_mask = self._full_mask
+            out_mask = self._full_mask.copy()
 
         roi_nz = cv2.countNonZero(self._mask_roi)
         if roi_nz < self.cfg.min_pixels:

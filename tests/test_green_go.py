@@ -60,12 +60,25 @@ class VisionAndControlTests(unittest.TestCase):
         self.assertEqual(validate_camera_source("0"), 0)
         self.assertEqual(validate_camera_source("/dev/video0"), "/dev/video0")
         self.assertEqual(validate_camera_source("http://127.0.0.1:8080/mjpg"), "http://127.0.0.1:8080/mjpg")
-        for bad_cam in ("", "99", "../evil.avi", "http://evil.example/cam", "http://127.0.0.1:8080/?q=1", "/dev/video0;id"):
+        for bad_cam in (
+            "",
+            "99",
+            "../evil.avi",
+            "http://evil.example/cam",
+            "http://127.0.0.1.evil.com/cam",
+            "http://localhost.attacker.com/cam",
+            "http://localhost@evil.com/cam",
+            "http://127.0.0.1:8080/?q=1",
+            "/dev/video0;id",
+            "/dev/video0\nid",
+            "\\\\server\\share\\vid.mp4",
+        ):
             with self.assertRaises(ValueError):
                 validate_camera_source(bad_cam)
 
-        with self.assertRaises(ValueError):
-            start_hud_server(8080, host="0.0.0.0", token=None)  # noqa: S104
+        for bad_tok in (None, "", "   "):
+            with self.assertRaises(ValueError):
+                start_hud_server(8080, host="0.0.0.0", token=bad_tok)  # noqa: S104
 
         self.assertEqual(validate_serial_port("auto"), "auto")
         self.assertEqual(validate_serial_port("/dev/ttyACM0"), "/dev/ttyACM0")
@@ -75,6 +88,8 @@ class VisionAndControlTests(unittest.TestCase):
 
     def test_clamp_and_ramp_pwm(self) -> None:
         self.assertEqual(green_go.clamp_pwm(0), 0)
+        self.assertEqual(green_go.clamp_pwm(float("nan")), 0)
+        self.assertEqual(green_go.clamp_pwm(float("inf")), 0)
         self.assertEqual(green_go.clamp_pwm(45), green_go.MIN_PWM)
         self.assertEqual(green_go.clamp_pwm(-45), -green_go.MIN_PWM)
         self.assertEqual(green_go.clamp_pwm(160), 160)
@@ -82,6 +97,7 @@ class VisionAndControlTests(unittest.TestCase):
         self.assertEqual(green_go.clamp_pwm(-999), -green_go.MAX_PWM)
 
         self.assertEqual(green_go.ramp_pwm(150, -150), 0)
+        self.assertEqual(green_go.ramp_pwm(150, float("nan")), 0)
         self.assertEqual(green_go.ramp_pwm(0, 170), green_go.MIN_PWM)
         self.assertEqual(green_go.ramp_pwm(130, 175, max_step=25), 155)
         self.assertEqual(green_go.ramp_pwm(150, 0), 0)
@@ -93,6 +109,8 @@ class VisionAndControlTests(unittest.TestCase):
         for _ in range(50):
             pid.update(50.0, dt=0.1)
         self.assertLessEqual(pid.integral, 10.0)
+        self.assertEqual(pid.update(float("nan"), dt=0.1), 0.0)
+        self.assertEqual(pid.integral, 0.0)
         pid.reset()
         self.assertEqual(pid.integral, 0.0)
         self.assertIsNone(pid.prev_err)
@@ -234,7 +252,20 @@ class VisionAndControlTests(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/?token={test_tok}", timeout=3) as resp:  # noqa: S310
                 self.assertEqual(resp.status, 200)
                 self.assertIn("style-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+                set_cookie = resp.headers.get("Set-Cookie", "")
+                self.assertIn("hud_auth=", set_cookie)
+                self.assertIn("HttpOnly", set_cookie)
+                self.assertIn("SameSite=Strict", set_cookie)
                 self.assertIn("/stream", resp.read().decode("utf-8"))
+
+                cookie_pair = set_cookie.split(";", 1)[0]
+                css_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/hud.css",
+                    headers={"Cookie": cookie_pair},
+                )
+                with urllib.request.urlopen(css_req, timeout=3) as css_resp:  # noqa: S310
+                    self.assertEqual(css_resp.status, 200)
+                    self.assertIn("max-width:960px", css_resp.read().decode("utf-8"))
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/hud.css?token={test_tok}", timeout=3) as resp:  # noqa: S310
                 self.assertEqual(resp.status, 200)
@@ -256,6 +287,7 @@ class VisionAndControlTests(unittest.TestCase):
             self.assertEqual(rl.exception.code, 429)
         finally:
             green_go.Handler._ip_conns.clear()
+            green_go.Handler._total_conns = 0
             green_go.Handler.auth_token = None
             srv.shutdown()
             srv.server_close()
@@ -270,6 +302,7 @@ class VisionAndControlTests(unittest.TestCase):
         with mock.patch.object(serial_link, "serial", fake_serial_mod), \
              mock.patch.object(serial_link.time, "sleep", return_value=None):
             uno = green_go.Uno(port="/dev/ttyACM0")
+            self.assertEqual(uno.dist, -1)
             fake_ser.write.assert_any_call(b"P\n")
             uno.move(40, 260, 150)
             fake_ser.write.assert_any_call(b"M,130,175,150\n")
@@ -285,8 +318,18 @@ class VisionAndControlTests(unittest.TestCase):
             uno.poll()
             self.assertFalse(uno.connected)
             self.assertEqual(uno.fault_state, "SERIAL_DISCONNECTED")
+            self.assertEqual(uno.dist, -1)
             uno.close()
             fake_ser.close.assert_called_once()
+
+        bad_ser = mock.MagicMock()
+        bad_ser.readline.return_value = b"GARBAGE\n"
+        bad_serial_mod = types.SimpleNamespace(Serial=mock.MagicMock(return_value=bad_ser))
+        with mock.patch.object(serial_link, "serial", bad_serial_mod), \
+             mock.patch.object(serial_link.time, "sleep", return_value=None):
+            with self.assertRaises(SystemExit):
+                green_go.Uno(port="/dev/ttyACM0")
+            bad_ser.close.assert_called_once()
 
     def test_parse_args_and_cam_reads_video_file(self) -> None:
         args = green_go.parse_args(["--dry-run", "--web", "9090", "--hud-token", "abc"])

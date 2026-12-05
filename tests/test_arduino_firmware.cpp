@@ -11,6 +11,7 @@ static void reset_env(unsigned long pulse_us = 5000) {
   st = MockArduinoState();
   st.mock_pulse_us = pulse_us;
   moving = false;
+  rxOverflow = false;
   fault = FAULT_NONE;
   dist = -1;
   obstacleHits = 0;
@@ -103,6 +104,26 @@ int main() {
   assert(send_cmd("M,150,150,200", 0) == "ERR,LATCHED,FAULT_ESTOP\n");
   assert(send_cmd("R", 0) == "OK,RESET\n");
 
-  std::cout << "ARDUINO_FIRMWARE_CPP_TESTS_PASS (7/7 scenarios)\n";
+  // 8. Empty-field & whitespace strict parsing + overflow tail-injection guard
+  assert(send_cmd("M,,150,200", 0) == "ERR,BAD_ARGS\n");
+  assert(send_cmd("M,150,,200", 0) == "ERR,BAD_ARGS\n");
+  assert(send_cmd("M, 150,150,200", 0) == "ERR,BAD_ARGS\n");
+  assert(send_cmd("M,+150,150,200", 0) == "ERR,BAD_ARGS\n");
+
+  // Simulate split UART overflow followed by trailing ",M,150,150,200\n" in next loop()
+  mock_state().tx_log.clear();
+  for (int k = 0; k < 55; k++) mock_state().rx_buf.push_back('A');
+  loop();
+  assert(mock_state().tx_log == "ERR,OVERFLOW\n");
+  assert(send_cmd("M,150,150,200", 0) == "");
+  assert(mock_state().pin_pwm[ENA] == 0);
+  assert(send_cmd("P", 0) == "PONG\n");
+
+  // 9. Startup with blocked/unplugged sensor fails closed on immediate M command
+  reset_env(0);
+  assert(send_cmd("M,150,150,200", 0) == "ERR,BLOCKED\n");
+  assert(mock_state().pin_pwm[ENA] == 0);
+
+  std::cout << "ARDUINO_FIRMWARE_CPP_TESTS_PASS (9/9 scenarios)\n";
   return 0;
 }

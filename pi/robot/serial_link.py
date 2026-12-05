@@ -5,6 +5,7 @@ import glob
 import logging
 import re
 import sys
+import threading
 import time
 from typing import Any
 
@@ -56,26 +57,38 @@ class Uno:
         if not ports:
             sys.exit("Arduino not found. Check the USB cable (or run with --dry-run for vision testing).")
         self.cfg = cfg
+        self._lock = threading.Lock()
+        self._rx_buf = ""
+        self._reply_timeout_s = max(1.0, cfg.frame_timeout_s * 2.0)
         self.ser: Any = serial.Serial(ports[0], 115200, timeout=0.02)
         time.sleep(2.2)
         self.ser.reset_input_buffer()
         self.ser.write(b"P\n")
         reply = self.ser.readline().decode(errors="ignore").strip()
+        if reply != "PONG":
+            try:
+                self.ser.close()
+            except OSError as exc:
+                LOG.debug("Ignoring serial close error after failed handshake: %s", exc)
+            sys.exit(f"Arduino handshake failed on {ports[0]}: expected 'PONG', got {reply!r}")
         LOG.info("Arduino %s handshake reply: %s", ports[0], reply)
-        self.dist = 200
+        self.dist = -1
         self.fault_state = "OK"
         self.connected = True
+        self._last_rx_ts = time.monotonic()
 
     def _safe_write(self, payload: bytes) -> bool:
         if not self.connected:
             return False
         try:
-            self.ser.write(payload)
+            with self._lock:
+                self.ser.write(payload)
             return True
         except OSError as exc:
             LOG.error("Serial write failed (%s); latching SERIAL_DISCONNECTED", exc)
             self.connected = False
             self.fault_state = "SERIAL_DISCONNECTED"
+            self.dist = -1
             return False
 
     def move(self, left: float, right: float, ms: int | None = None) -> None:
@@ -100,13 +113,16 @@ class Uno:
         if not self._safe_write(b"R\n"):
             return False
         try:
-            reply = self.ser.readline().decode(errors="ignore").strip()
+            with self._lock:
+                reply = self.ser.readline().decode(errors="ignore").strip()
             if reply.startswith("OK,RESET"):
                 self.fault_state = "OK"
+                self._last_rx_ts = time.monotonic()
                 return True
         except OSError:
             self.connected = False
             self.fault_state = "SERIAL_DISCONNECTED"
+            self.dist = -1
         return False
 
     def poll(self) -> None:
@@ -114,18 +130,36 @@ class Uno:
         if not self._safe_write(b"D\n"):
             return
         try:
-            n_bytes = max(200, int(getattr(self.ser, "in_waiting", 0)))
-            raw = self.ser.read(n_bytes).decode(errors="ignore")
-            for line in raw.splitlines():
-                dist_val, state_val = parse_uno_line(line)
-                if dist_val is not None:
-                    self.dist = dist_val
-                if state_val is not None:
-                    self.fault_state = state_val
+            with self._lock:
+                waiting = int(getattr(self.ser, "in_waiting", 0) or 0)
+                chunk = self.ser.read(waiting) if waiting > 0 else self.ser.readline()
+            got_valid = False
+            if chunk:
+                self._rx_buf += chunk.decode(errors="ignore")
+                if len(self._rx_buf) > 512:
+                    self._rx_buf = self._rx_buf[-256:]
+                while "\n" in self._rx_buf:
+                    line, self._rx_buf = self._rx_buf.split("\n", 1)
+                    dist_val, state_val = parse_uno_line(line)
+                    if dist_val is not None:
+                        self.dist = dist_val
+                        got_valid = True
+                    if state_val is not None:
+                        self.fault_state = state_val
+                        got_valid = True
+            now = time.monotonic()
+            if got_valid:
+                self._last_rx_ts = now
+            elif now - self._last_rx_ts > self._reply_timeout_s:
+                LOG.error("Arduino telemetry timed out (> %.2fs); latching SERIAL_TIMEOUT", self._reply_timeout_s)
+                self.connected = False
+                self.fault_state = "SERIAL_TIMEOUT"
+                self.dist = -1
         except OSError as exc:
             LOG.error("Serial read failed (%s); latching SERIAL_DISCONNECTED", exc)
             self.connected = False
             self.fault_state = "SERIAL_DISCONNECTED"
+            self.dist = -1
 
     def close(self) -> None:
         """Stop motors cleanly and close serial port."""
@@ -135,7 +169,8 @@ class Uno:
             LOG.debug("Ignoring serial stop error on close: %s", exc)
         finally:
             try:
-                self.ser.close()
+                with self._lock:
+                    self.ser.close()
             except OSError as exc:
                 LOG.debug("Ignoring serial close error: %s", exc)
 

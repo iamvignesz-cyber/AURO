@@ -90,7 +90,7 @@ The robot uses a **two-tier embedded hardware architecture** so high-bandwidth c
 | ----------- | --------------- | ----- |
 | `VCC` | `5V` | Regulated 5V from Arduino Uno |
 | `TRIG` | `D12` | 10 µs trigger pulse every `60 ms` |
-| `ECHO` | `D11` | `pulseIn(ECHO, HIGH, 12000)` timeout (~2 m max range) |
+| `ECHO` | `D11` | `pulseIn(ECHO, HIGH, 25000)` timeout (~4 m max range, `> 400 cm` returns `-1`) |
 | `GND` | `GND` | Common ground |
 
 ---
@@ -121,9 +121,9 @@ The robot uses a **two-tier embedded hardware architecture** so high-bandwidth c
 ### 2. Two-Stage State Machine (`GO` ↔ `RECENTRE`)
 - **Debounce**: Requires `2` consecutive green frames (`green_count >= 2`) before moving; otherwise immediately sends `S` (`NO GREEN - STOPPED`).
 - **`GO` Mode (`|err| <= 30 px`)**:
-  - Drives forward with proportional differential trim (`STEER_GAIN = 0.12`):
-    $$\text{left} = 150 + 0.12 \cdot \text{err}, \quad \text{right} = 150 - 0.12 \cdot \text{err}$$
-  - Both values are clamped to `[MIN_PWM, 255]` (`MIN_PWM = 130`) so BO motors never stall below their static friction threshold.
+  - Drives forward with PID steering (`PidConfig`: `kp = 0.28`, `ki = 0.015`, `kd = 0.08`, `integral_limit = 180.0`) and PWM slew-rate limiting:
+    $$\text{left} = 150 + \text{pid}(\text{err}), \quad \text{right} = 150 - \text{pid}(\text{err})$$
+  - Both values are clamped to `[MIN_PWM, MAX_PWM]` (`130..175`) so BO motors never stall below static friction or exceed safe `6 V` RMS limits.
 - **`RECENTRE` Mode (`|err| > 30 px`)**:
   - Stops forward motion, then executes short opposite-wheel 4WD skid-steer pivot pulses (`±135 PWM`) with adaptive pulse width `ms = min(100, 35 + 0.8 * |err|)` followed by `SETTLE_S = 0.35 s` so motion blur clears before re-measuring.
   - Resumes `GO` once `|err| <= 15 px` (hysteresis prevents mode chattering).

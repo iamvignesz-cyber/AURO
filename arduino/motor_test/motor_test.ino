@@ -25,15 +25,17 @@ void run(int a, int b, int en, int pwm, const char* name) {
 }
 
 void loop() {
-  run(IN1, IN2, ENA,  180, "LEFT pair forward");
-  run(IN1, IN2, ENA, -180, "LEFT pair backward");
-  run(IN3, IN4, ENB,  180, "RIGHT pair forward");
-  run(IN3, IN4, ENB, -180, "RIGHT pair backward");
+  run(IN1, IN2, ENA,  175, "LEFT pair forward");
+  run(IN1, IN2, ENA, -175, "LEFT pair backward");
+  run(IN3, IN4, ENB,  175, "RIGHT pair forward");
+  run(IN3, IN4, ENB, -175, "RIGHT pair backward");
   Serial.println("--- all 4 wheels forward ---");
   digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
   digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
-  analogWrite(ENA, 180); analogWrite(ENB, 180);
+  analogWrite(ENA, 175); analogWrite(ENB, 175);
   delay(2000);
   analogWrite(ENA, 0); analogWrite(ENB, 0);
+  digitalWrite(IN1, LOW); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW); digitalWrite(IN4, LOW);
   delay(2000);
 }

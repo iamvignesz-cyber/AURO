@@ -1,12 +1,15 @@
 """Read-only HTTP HUD server with token auth, per-IP limits, and on-demand JPEG encode."""
 from __future__ import annotations
 
+import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import threading
 import time
 import urllib.parse
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, TypedDict
 
@@ -52,7 +55,22 @@ _STATE_LOCK = threading.RLock()
 _JPEG_CACHE_LOCK = threading.Lock()
 _LAST_JPEG: bytes | None = None
 _LAST_JPEG_TS: float = 0.0
-_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True only when host resolves literally to a loopback address or localhost."""
+    cleaned = host.strip().strip("[]").lower()
+    if cleaned == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+def _session_cookie_digest(token: str) -> str:
+    """Derive a constant-length HMAC session cookie value without storing raw token."""
+    return hmac.new(token.encode("utf-8"), b"meta-monkey-hud-session", hashlib.sha256).hexdigest()
 
 
 def update_state(**fields: Any) -> None:
@@ -76,14 +94,16 @@ def render_hud_jpeg(
 ) -> bytes | None:
     """Compose side-by-side camera + green mask HUD image and encode as JPEG bytes."""
     global _LAST_JPEG, _LAST_JPEG_TS
+    use_shared_cache = state is STATE and cfg is _CFG
     snap = snapshot_state() if state is STATE else state
     f = snap["frame"]
     if f is None:
         return None
     now = time.monotonic()
-    with _JPEG_CACHE_LOCK:
-        if min_interval_s > 0.0 and _LAST_JPEG is not None and (now - _LAST_JPEG_TS) < min_interval_s:
-            return _LAST_JPEG
+    if use_shared_cache and min_interval_s > 0.0:
+        with _JPEG_CACHE_LOCK:
+            if _LAST_JPEG is not None and (now - _LAST_JPEG_TS) < min_interval_s:
+                return _LAST_JPEG
 
     left = cv2.resize(f, (cfg.width, cfg.height))
     cv2.line(left, (cfg.width // 2, 0), (cfg.width // 2, cfg.height), (255, 255, 0), 1)
@@ -106,9 +126,10 @@ def render_hud_jpeg(
     if not ok:
         return None
     data = jpg.tobytes()
-    with _JPEG_CACHE_LOCK:
-        _LAST_JPEG = data
-        _LAST_JPEG_TS = now
+    if use_shared_cache:
+        with _JPEG_CACHE_LOCK:
+            _LAST_JPEG = data
+            _LAST_JPEG_TS = now
     return data
 
 
@@ -117,8 +138,10 @@ class HudHandler(BaseHTTPRequestHandler):
 
     auth_token: str | None = None
     max_conns_per_ip: int = 4
+    max_total_conns: int = 16
     _conn_lock = threading.Lock()
     _ip_conns: dict[str, int] = {}
+    _total_conns: int = 0
     _active_streams: int = 0
 
     def setup(self) -> None:
@@ -137,34 +160,50 @@ class HudHandler(BaseHTTPRequestHandler):
     def _send_common_headers(self) -> None:
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+            "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'",
         )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
 
-    def _is_authorized(self) -> bool:
+    def _is_authorized(self) -> tuple[bool, bool]:
         if not self.auth_token:
-            return True
+            return True, False
         hdr = self.headers.get("Authorization", "")
         if hdr.startswith("Bearer ") and hmac.compare_digest(hdr[7:], self.auth_token):
-            return True
+            return True, False
         x_tok = self.headers.get("X-HUD-Token", "")
         if x_tok and hmac.compare_digest(x_tok, self.auth_token):
-            return True
+            return True, False
+        cookie_hdr = self.headers.get("Cookie", "")
+        if cookie_hdr:
+            jar: SimpleCookie = SimpleCookie()
+            try:
+                jar.load(cookie_hdr)
+            except CookieError as exc:
+                LOG.debug("Ignoring malformed Cookie header: %s", exc)
+                jar = SimpleCookie()
+            if "hud_auth" in jar:
+                expected = _session_cookie_digest(self.auth_token)
+                if hmac.compare_digest(jar["hud_auth"].value, expected):
+                    return True, False
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         tok = q.get("token", [""])[0]
-        return bool(tok) and hmac.compare_digest(tok, self.auth_token)
+        if bool(tok) and hmac.compare_digest(tok, self.auth_token):
+            return True, True
+        return False, False
 
     def _acquire_ip_slot(self) -> bool:
         ip = self.client_address[0]
         with self._conn_lock:
             cur = self._ip_conns.get(ip, 0)
-            if cur >= self.max_conns_per_ip:
+            if cur >= self.max_conns_per_ip or type(self)._total_conns >= self.max_total_conns:
                 return False
             self._ip_conns[ip] = cur + 1
+            type(self)._total_conns += 1
             return True
 
     def _release_ip_slot(self) -> None:
@@ -175,6 +214,7 @@ class HudHandler(BaseHTTPRequestHandler):
                 self._ip_conns.pop(ip, None)
             else:
                 self._ip_conns[ip] = cur - 1
+            type(self)._total_conns = max(0, type(self)._total_conns - 1)
 
     def do_GET(self) -> None:  # noqa: N802
         if not self._acquire_ip_slot():
@@ -185,7 +225,8 @@ class HudHandler(BaseHTTPRequestHandler):
             self.wfile.write(b"Too many concurrent connections")
             return
         try:
-            if not self._is_authorized():
+            authed, via_query = self._is_authorized()
+            if not authed:
                 self.send_response(401)
                 self._send_common_headers()
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -257,6 +298,9 @@ class HudHandler(BaseHTTPRequestHandler):
                 )
                 self.send_response(200)
                 self._send_common_headers()
+                if via_query and self.auth_token:
+                    digest = _session_cookie_digest(self.auth_token)
+                    self.send_header("Set-Cookie", f"hud_auth={digest}; HttpOnly; SameSite=Strict; Path=/")
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(page)
@@ -272,13 +316,19 @@ class HudHandler(BaseHTTPRequestHandler):
 
 def start_hud_server(port: int, host: str = _CFG.web_host, token: str | None = None) -> ThreadingHTTPServer:
     """Start daemon HTTP server for read-only live HUD diagnostics (fails closed if exposed without token)."""
-    if host not in _LOOPBACK_HOSTS and not token:
+    clean_token = token.strip() if token is not None else None
+    if not is_loopback_host(host) and not clean_token:
         raise ValueError(
             f"Refusing unauthenticated non-loopback HUD bind on {host!r}; supply --hud-token or HUD_TOKEN."
         )
-    HudHandler.auth_token = token
+    HudHandler.auth_token = clean_token or None
     ThreadingHTTPServer.daemon_threads = True
     srv = ThreadingHTTPServer((host, port), HudHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    LOG.info("Live HUD server listening at http://%s:%d (auth=%s)", host, port, "enabled" if token else "loopback")
+    LOG.info(
+        "Live HUD server listening at http://%s:%d (auth=%s)",
+        host,
+        port,
+        "enabled" if clean_token else "loopback",
+    )
     return srv

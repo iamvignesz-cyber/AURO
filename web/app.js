@@ -5,7 +5,7 @@ if (unmuteBtn && video) {
   unmuteBtn.addEventListener("click", () => {
     video.muted = !video.muted;
     unmuteBtn.setAttribute("aria-pressed", String(!video.muted));
-    unmuteBtn.textContent = video.muted ? "🔊 Unmute Audio" : "🔇 Mute Audio";
+    unmuteBtn.textContent = video.muted ? "🔊 Unmute Voice & Music" : "🔇 Mute Voice & Music";
     video.play().catch(() => {});
   });
 }
@@ -28,6 +28,18 @@ const autoBtn = document.getElementById("autoDemoBtn");
 const webcamBtn = document.getElementById("webcamBtn");
 const resetFaultBtn = document.getElementById("resetFaultBtn");
 const webcamVideo = document.getElementById("webcamFeed");
+const webcamNotice = document.getElementById("webcamNotice");
+
+function showNotice(msg) {
+  if (!webcamNotice) return;
+  if (!msg) {
+    webcamNotice.textContent = "";
+    webcamNotice.classList.add("is-hidden");
+    return;
+  }
+  webcamNotice.textContent = msg;
+  webcamNotice.classList.remove("is-hidden");
+}
 
 const offsetOut = document.getElementById("offsetReadout");
 const curveOut = document.getElementById("curveReadout");
@@ -312,9 +324,10 @@ webcamBtn.addEventListener("click", async () => {
     autoBtn.textContent = "Auto-Drive Sweep";
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert("Webcam API requires HTTPS or localhost in a modern browser.");
+    showNotice("Webcam API requires HTTPS or localhost in a modern browser.");
     return;
   }
+  showNotice("");
   try {
     webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 }, audio: false });
     webcamVideo.srcObject = webcamStream;
@@ -323,7 +336,7 @@ webcamBtn.addEventListener("click", async () => {
     webcamBtn.textContent = "Stop Webcam";
     processWebcamFrame();
   } catch (e) {
-    alert("Could not access laptop webcam in browser: " + (e.message || e));
+    showNotice("Could not access laptop webcam in browser: " + (e && e.message ? e.message : String(e)));
     stopWebcam();
   }
 });
@@ -352,6 +365,7 @@ document.querySelectorAll("[data-preset]").forEach((btn) => {
     if (sweepTimer) {
       clearInterval(sweepTimer);
       sweepTimer = null;
+      autoBtn.setAttribute("aria-pressed", "false");
       autoBtn.textContent = "Auto-Drive Sweep";
     }
     if (p.dist >= STOP_CM) latchedFault = "OK";

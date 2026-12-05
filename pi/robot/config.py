@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_CONFIG_PATH = pathlib.Path(__file__).resolve().parent.parent / "config.json"
 _PORT_RE = re.compile(r"^(?:auto|/dev/tty(?:ACM|USB|S|AMA)\d+|/dev/pts/\d+|COM\d+)$")
+_V4L_RE = re.compile(r"^/dev/(?:video\d+|v4l/by-(?:id|path)/[A-Za-z0-9._:-]+)$")
+_VIDEO_EXTS = {".avi", ".mp4", ".mkv", ".mjpg"}
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,11 @@ class PidConfig:
     ki: float = 0.015
     kd: float = 0.08
     integral_limit: float = 180.0
+
+    def __post_init__(self) -> None:
+        vals = (self.kp, self.ki, self.kd, self.integral_limit)
+        if not all(math.isfinite(v) and v >= 0.0 for v in vals):
+            raise ValueError("PID gains and integral_limit must be finite and >= 0")
 
 
 @dataclass(frozen=True)
@@ -60,26 +69,63 @@ class RobotConfig:
             raise ValueError("Invalid band boundaries")
         if not (0 <= self.min_pwm <= self.max_pwm <= 255):
             raise ValueError("Invalid PWM limits")
+        if not (self.min_pwm <= self.forward_pwm <= self.max_pwm and 0 <= self.pivot_pwm <= self.max_pwm):
+            raise ValueError("forward_pwm and pivot_pwm must stay within PWM limits")
+        if self.max_pwm_step <= 0:
+            raise ValueError("max_pwm_step must be > 0")
+        if self.min_pixels < 0 or self.band_min_area < 0 or self.line_loss_grace_frames < 0:
+            raise ValueError("Pixel thresholds and grace frames must be >= 0")
+        if not (1 <= self.stop_cm <= 400):
+            raise ValueError("stop_cm must be within 1..400 cm")
         if not (1 <= self.cmd_ms <= 500):
             raise ValueError("cmd_ms must be within 1..500 ms watchdog")
         if not (1 <= self.web_port <= 65535):
             raise ValueError("web_port must be 1..65535")
+        if not all(
+            math.isfinite(v)
+            for v in (
+                self.center_offset,
+                self.out_tol_px,
+                self.in_tol_px,
+                self.settle_s,
+                self.recentre_timeout_s,
+                self.frame_timeout_s,
+            )
+        ):
+            raise ValueError("Numeric tolerances and timeouts must be finite")
+        if not (0.0 <= self.in_tol_px <= self.out_tol_px):
+            raise ValueError("Require 0 <= in_tol_px <= out_tol_px")
+        if self.settle_s < 0.0 or self.recentre_timeout_s <= 0.0 or self.frame_timeout_s <= 0.0:
+            raise ValueError("Timeouts must be positive")
+        for idx, (lo_v, hi_v) in enumerate(zip(self.green_lo, self.green_hi, strict=True)):
+            max_v = 179 if idx == 0 else 255
+            if not (0 <= lo_v <= hi_v <= max_v):
+                raise ValueError("Invalid HSV bounds in green_lo/green_hi")
 
 
 def load_config(path: str | pathlib.Path | None = None) -> RobotConfig:
     """Load and validate RobotConfig from JSON file."""
     cfg_path = pathlib.Path(path) if path else DEFAULT_CONFIG_PATH
     with open(cfg_path, "r", encoding="utf-8") as fh:
-        raw: dict[str, Any] = json.load(fh)
+        raw_obj: Any = json.load(fh)
+    if not isinstance(raw_obj, dict):
+        raise ValueError("Config root must be a JSON object")
+    raw: dict[str, Any] = raw_obj
     pid_raw = raw.get("pid", {})
+    if not isinstance(pid_raw, dict):
+        raise ValueError("Config 'pid' field must be a JSON object")
     pid = PidConfig(
         kp=float(pid_raw.get("kp", 0.28)),
         ki=float(pid_raw.get("ki", 0.015)),
         kd=float(pid_raw.get("kd", 0.08)),
         integral_limit=float(pid_raw.get("integral_limit", 180.0)),
     )
-    lo = tuple(int(x) for x in raw.get("green_lo", [35, 55, 45]))
-    hi = tuple(int(x) for x in raw.get("green_hi", [95, 255, 255]))
+    raw_lo = raw.get("green_lo", [35, 55, 45])
+    raw_hi = raw.get("green_hi", [95, 255, 255])
+    if not isinstance(raw_lo, list) or not isinstance(raw_hi, list):
+        raise ValueError("green_lo and green_hi must be 3-element arrays")
+    lo = tuple(int(x) for x in raw_lo)
+    hi = tuple(int(x) for x in raw_hi)
     if len(lo) != 3 or len(hi) != 3:
         raise ValueError("green_lo and green_hi must have 3 HSV components")
     return RobotConfig(
@@ -108,7 +154,7 @@ def load_config(path: str | pathlib.Path | None = None) -> RobotConfig:
         stop_cm=int(raw.get("stop_cm", 20)),
         cmd_ms=int(raw.get("cmd_ms", 200)),
         frame_timeout_s=float(raw.get("frame_timeout_s", 0.5)),
-        web_host=str(raw.get("web_host", "127.0.0.1")),
+        web_host=str(raw.get("web_host", "127.0.0.1")).strip(),
         web_port=int(raw.get("web_port", 8080)),
     )
 
@@ -116,23 +162,34 @@ def load_config(path: str | pathlib.Path | None = None) -> RobotConfig:
 def validate_camera_source(camera: str) -> int | str:
     """Validate camera index, V4L2 device, test video file, or local HTTP MJPEG stream."""
     cleaned = camera.strip()
-    if not cleaned:
-        raise ValueError("Camera source cannot be empty")
+    if not cleaned or any(ord(ch) < 32 for ch in cleaned):
+        raise ValueError("Camera source cannot be empty or contain control characters")
     if cleaned.isdigit():
         idx = int(cleaned)
         if not (0 <= idx <= 16):
             raise ValueError("Camera index must be 0..16")
         return idx
-    if cleaned.startswith(("http://127.0.0.1", "http://localhost")):
-        if any(ch in cleaned for ch in ("@", "?", "#", " ")):
-            raise ValueError(f"Unsafe query/credential characters in camera URL: {camera!r}")
+    if cleaned.startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(cleaned)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost"}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or any(ch.isspace() for ch in cleaned)
+        ):
+            raise ValueError(f"Unsafe or non-loopback camera URL: {camera!r}")
         return cleaned
-    if cleaned.startswith("/dev/v4l/") or cleaned.startswith("/dev/video"):
-        if ".." in cleaned or any(ch in cleaned for ch in (" ", ";", "&", "|", "$")):
+    if cleaned.startswith("/dev/"):
+        if not _V4L_RE.match(cleaned) or ".." in cleaned:
             raise ValueError(f"Unsafe characters in V4L2 device path: {camera!r}")
         return cleaned
+    if cleaned.startswith(("\\\\", "//")):
+        raise ValueError(f"Network UNC camera paths are not allowed: {camera!r}")
     p = pathlib.Path(cleaned)
-    if p.suffix.lower() in {".avi", ".mp4", ".mkv", ".mjpg"} and ".." not in p.parts:
+    if p.suffix.lower() in _VIDEO_EXTS and ".." not in p.parts:
         return cleaned
     raise ValueError(f"Unsupported or unsafe camera source: {camera!r}")
 

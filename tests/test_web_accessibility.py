@@ -119,6 +119,7 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         self.assertNotIn("unsafe-inline", nginx_conf)
         self.assertIn("Strict-Transport-Security", nginx_conf)
         self.assertIn("server_tokens off;", nginx_conf)
+        self.assertIn("limit_except GET HEAD", nginx_conf)
         self.assertIn("gzip on", nginx_conf)
 
         # Ensure zero inline style="" attributes, WebP images + valid robots.txt, and deferred local JS

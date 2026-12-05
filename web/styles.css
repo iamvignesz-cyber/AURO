@@ -207,6 +207,7 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
 
 .btn-group { display: flex; gap: 0.45rem; flex-wrap: wrap; }
 .is-hidden { display: none; }
+.sim-notice { margin: 0.25rem 0 0; font-size: 0.82rem; color: var(--warn); }
 .comparison-card { margin-top: 1.25rem; overflow-x: auto; }
 .bench-intro { margin-bottom: 0.75rem; }
 

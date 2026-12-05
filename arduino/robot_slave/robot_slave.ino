@@ -42,6 +42,7 @@ enum FaultState {
 unsigned long stopAt = 0;
 unsigned long lastPing = 0;
 bool moving = false;
+bool rxOverflow = false;
 FaultState fault = FAULT_NONE;
 int dist = -1;
 byte obstacleHits = 0;
@@ -91,10 +92,33 @@ int readCm() {
 
 bool parseStrictLong(const char* s, long* out) {
   if (!s || *s == '\0') return false;
+  const char* p = s;
+  if (*p == '-') p++;
+  if (*p < '0' || *p > '9') return false;
+  int digits = 0;
+  while (*p != '\0') {
+    if (*p < '0' || *p > '9' || digits >= 6) return false;
+    digits++;
+    p++;
+  }
   char* endp = NULL;
   long val = strtol(s, &endp, 10);
   if (endp == s || *endp != '\0') return false;
   *out = val;
+  return true;
+}
+
+bool splitThreeArgs(char* s, const char** a, const char** b, const char** c) {
+  char* comma1 = strchr(s, ',');
+  if (!comma1) return false;
+  *comma1 = '\0';
+  char* comma2 = strchr(comma1 + 1, ',');
+  if (!comma2) return false;
+  *comma2 = '\0';
+  if (strchr(comma2 + 1, ',') != NULL) return false;
+  *a = s;
+  *b = comma1 + 1;
+  *c = comma2 + 1;
   return true;
 }
 
@@ -161,12 +185,16 @@ void handleLine() {
       Serial.println(faultName(fault));
       return;
     }
-    char* a = strtok(buf + 2, ",");
-    char* b = strtok(NULL, ",");
-    char* c = strtok(NULL, ",");
-    char* extra = strtok(NULL, ",");
+    if (dist < STOP_CM) {
+      stopMotors();
+      Serial.println("ERR,BLOCKED");
+      return;
+    }
+    const char* a = NULL;
+    const char* b = NULL;
+    const char* c = NULL;
     long l = 0, r = 0, dur = 0;
-    if (!a || !b || !c || extra != NULL ||
+    if (!splitThreeArgs(buf + 2, &a, &b, &c) ||
         !parseStrictLong(a, &l) || !parseStrictLong(b, &r) || !parseStrictLong(c, &dur)) {
       stopMotors();
       Serial.println("ERR,BAD_ARGS");
@@ -204,11 +232,21 @@ void setup() {
   pinMode(TRIG, OUTPUT); pinMode(ECHO, INPUT);
   Serial.begin(115200);
   stopMotors();
+  rxOverflow = false;
+  lastPing = millis();
+  updateSafetyFromPing(readCm());
 }
 
 void loop() {
   while (Serial.available()) {
     char ch = Serial.read();
+    if (rxOverflow) {
+      if (ch == '\n') {
+        rxOverflow = false;
+        n = 0;
+      }
+      continue;
+    }
     if (ch == '\n') {
       handleLine();
       n = 0;
@@ -216,10 +254,10 @@ void loop() {
       if (n < sizeof(buf) - 1) {
         buf[n++] = ch;
       } else {
-        // Overflow guard: discard malformed oversized frame and stop motors
+        // Overflow guard: discard remainder of oversized frame across UART chunks
         stopMotors();
         n = 0;
-        while (Serial.available() && Serial.read() != '\n') {}
+        rxOverflow = true;
         Serial.println("ERR,OVERFLOW");
       }
     }
@@ -229,7 +267,8 @@ void loop() {
     lastPing = now;
     updateSafetyFromPing(readCm());
   }
-  if (moving && (long)(now - stopAt) >= 0) {
+  unsigned long afterPing = millis();
+  if (moving && (long)(afterPing - stopAt) >= 0) {
     stopMotors();
   }
 }

@@ -1,6 +1,7 @@
 """PID steering, PWM safety clamping, slew-rate ramping, and FSM transitions."""
 from __future__ import annotations
 
+import math
 from typing import Literal, Union
 
 from robot.config import RobotConfig
@@ -15,6 +16,8 @@ def clamp_pwm(
     max_pwm: int = _CFG.max_pwm,
 ) -> int:
     """Clamp motor PWM to [-max_pwm, max_pwm] and enforce min_pwm deadzone."""
+    if not math.isfinite(v):
+        return 0
     iv = int(max(-max_pwm, min(max_pwm, round(v))))
     if iv == 0:
         return 0
@@ -29,6 +32,8 @@ def ramp_pwm(
     max_pwm: int = _CFG.max_pwm,
 ) -> int:
     """Limit PWM slew rate and force zero-crossing before reversing motor direction."""
+    if not math.isfinite(target_pwm):
+        return 0
     target_int = int(round(target_pwm))
     if target_int == 0:
         return 0
@@ -59,6 +64,9 @@ class PidController:
 
     def update(self, err: float, dt: float = 0.033) -> float:
         """Compute PID steering correction for current lateral error."""
+        if not math.isfinite(err) or not math.isfinite(dt):
+            self.reset()
+            return 0.0
         clamped_dt = max(0.005, min(0.25, float(dt)))
         self.integral = max(
             -self.integral_limit,

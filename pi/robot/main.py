@@ -188,7 +188,7 @@ def run_loop(
 
             prev_mode = mode
             steer_corr = pid.update(err, dt) if (mode == "GO" and green_count >= 2) else 0.0
-            if mode != "GO":
+            if mode != "GO" or green_count < 2:
                 pid.reset()
             mode, action, status, extra_sleep = step_fsm(
                 mode, green_count, err, now - recentre_start, steer_corr, cfg=cfg
@@ -225,8 +225,11 @@ def run_loop(
 def main(argv: Sequence[str] | None = None) -> None:
     """Run vision tracking, PID control loop, Arduino serial safety, and live HTTP HUD."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    args = parse_args(argv)
-    cfg = load_config(args.config)
+    cfg_pre = argparse.ArgumentParser(add_help=False)
+    cfg_pre.add_argument("--config", default=None)
+    pre_ns, _ = cfg_pre.parse_known_args(argv)
+    cfg = load_config(pre_ns.config)
+    args = parse_args(argv, default_cfg=cfg)
     try:
         src = validate_camera_source(args.camera)
     except ValueError as exc:
@@ -241,7 +244,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         uno.close()
         raise
 
-    srv = start_hud_server(args.web, host=args.host, token=args.token)
+    try:
+        srv = start_hud_server(args.web, host=args.host, token=args.token)
+    except Exception:
+        uno.close()
+        cam.close()
+        raise
     LOG.info("Controller running. Press Ctrl+C to stop.")
     try:
         run_loop(cam, uno, tracker, pid, cfg)
