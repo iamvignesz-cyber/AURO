@@ -8,6 +8,8 @@
 3. Run all verification checks before opening a PR:
    ```bash
    bash -n pi/cam_setup.sh
-   python3 -m unittest discover -s tests -v
+   pytest --cov=pi/robot --cov-fail-under=90
+   ruff check pi tests && mypy pi && bandit -r pi -c pyproject.toml
+   node --test tests/test_sim_core.mjs
    g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test && /tmp/fw_test
    ```

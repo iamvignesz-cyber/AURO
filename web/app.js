@@ -1,3 +1,5 @@
+"use strict";
+
 // Video chapter jump buttons & audio toggle
 const video = document.getElementById("demoVideo");
 const unmuteBtn = document.getElementById("unmuteBtn");
@@ -7,6 +9,13 @@ if (unmuteBtn && video) {
     unmuteBtn.setAttribute("aria-pressed", String(!video.muted));
     unmuteBtn.textContent = video.muted ? "🔊 Unmute Voice & Music" : "🔇 Mute Voice & Music";
     video.play().catch(() => {});
+  });
+}
+// The video is large and may be absent from a source checkout: say so instead of failing silently.
+const videoSource = video ? video.querySelector("source") : null;
+if (videoSource) {
+  videoSource.addEventListener("error", () => {
+    document.getElementById("videoMissing").classList.remove("is-hidden");
   });
 }
 document.querySelectorAll("[data-seek]").forEach((btn) => {
@@ -51,6 +60,7 @@ const simState = document.getElementById("simState");
 const simFault = document.getElementById("simFault");
 const simSerial = document.getElementById("simSerial");
 const simPwm = document.getElementById("simPwm");
+const simAnnouncer = document.getElementById("simAnnouncer");
 
 const canvas = document.getElementById("hudCanvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -58,28 +68,14 @@ const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const W = 320, H = 240;
 const NEAR_TOP = 170, NEAR_BOT = 240, FAR_TOP = 90, FAR_BOT = 170;
 const MIN_PIXELS = 300, BAND_MIN = 80;
-const OUT_TOL = 30, IN_TOL = 15, FORWARD_PWM = 150, MAX_PWM = 175, STEER_GAIN = 0.28, PIVOT_PWM = 135, MIN_PWM = 130, STOP_CM = 20;
+const { STOP_CM } = SimCore.LIMITS;
 
 let webcamStream = null;
 let webcamRaf = null;
 let sweepTimer = null;
-let fsmMode = "GO";
-let latchedFault = "OK";
-let prevL = 0, prevR = 0;
-
-function clampPwm(v) {
-  v = Math.max(-MAX_PWM, Math.min(MAX_PWM, Math.round(v)));
-  if (v === 0) return 0;
-  return Math.abs(v) >= MIN_PWM ? v : (v > 0 ? MIN_PWM : -MIN_PWM);
-}
-
-function rampPwm(prev, target, maxStep = 40) {
-  if (target === 0) return 0;
-  if (prev !== 0 && (prev > 0) !== (target > 0)) return 0;
-  const delta = target - prev;
-  if (Math.abs(delta) <= maxStep) return clampPwm(target);
-  return clampPwm(prev + (delta > 0 ? maxStep : -maxStep));
-}
+let settleTimer = null;
+let sim = SimCore.initialState();
+let lastAnnouncement = "";
 
 function rgbToOpenCvHsv(r, g, b) {
   const rf = r / 255, gf = g / 255, bf = b / 255;
@@ -141,57 +137,9 @@ function applyFsmAndHud(found, err, dist, conf) {
   ctx.strokeStyle = "rgba(255, 255, 0, 0.85)";
   ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
 
-  if (dist < STOP_CM) {
-    latchedFault = "FAULT_OBSTACLE";
-  }
-
-  let status, serialCmd, cls = "ok";
-  if (latchedFault !== "OK") {
-    fsmMode = "GO";
-    prevL = 0; prevR = 0;
-    status = `LATCHED ${latchedFault} - RESET (R) REQUIRED`;
-    serialCmd = "ERR,LATCHED," + latchedFault;
-    cls = "danger";
-  } else if (!found) {
-    fsmMode = "GO";
-    prevL = 0; prevR = 0;
-    status = "NO GREEN - STOPPED";
-    serialCmd = "S";
-    cls = "danger";
-  } else if (fsmMode === "GO") {
-    if (Math.abs(err) > OUT_TOL) {
-      fsmMode = "RECENTRE";
-      prevL = 0; prevR = 0;
-      status = `OFF CENTRE error=${err >= 0 ? "+" : ""}${Math.round(err)} - STOP`;
-      serialCmd = "S";
-      cls = "warn";
-    } else {
-      const corr = STEER_GAIN * err;
-      prevL = rampPwm(prevL, FORWARD_PWM + corr);
-      prevR = rampPwm(prevR, FORWARD_PWM - corr);
-      status = `ON TAPE - FORWARD error=${err >= 0 ? "+" : ""}${Math.round(err)}`;
-      serialCmd = `M,${prevL},${prevR},200`;
-      cls = "ok";
-    }
-  } else {
-    if (Math.abs(err) <= IN_TOL) {
-      fsmMode = "GO";
-      const corr = STEER_GAIN * err;
-      prevL = rampPwm(prevL, FORWARD_PWM + corr);
-      prevR = rampPwm(prevR, FORWARD_PWM - corr);
-      status = `CENTRED error=${err >= 0 ? "+" : ""}${Math.round(err)} - RESUMING`;
-      serialCmd = `M,${prevL},${prevR},200`;
-      cls = "ok";
-    } else {
-      const d = err > 0 ? 1 : -1;
-      const ms = Math.min(100, Math.round(35 + 0.8 * Math.abs(err)));
-      prevL = PIVOT_PWM * d;
-      prevR = -PIVOT_PWM * d;
-      status = `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${d > 0 ? "right" : "left"}`;
-      serialCmd = `M,${prevL},${prevR},${ms}`;
-      cls = "warn";
-    }
-  }
+  const result = SimCore.step(sim, { found, err, dist });
+  sim = result.state;
+  const { status, serial: serialCmd, level: cls } = result;
 
   ctx.fillStyle = "rgba(8, 12, 18, 0.78)";
   ctx.fillRect(0, 0, W, 26);
@@ -207,13 +155,21 @@ function applyFsmAndHud(found, err, dist, conf) {
   simConf.textContent = conf.toFixed(2);
   simState.textContent = icon + status;
   simState.className = cls;
-  simFault.textContent = latchedFault === "OK" ? "✓ OK" : `⛔ ${latchedFault}`;
-  simFault.className = latchedFault === "OK" ? "ok" : "danger";
+  simFault.textContent = sim.fault === "OK" ? "✓ OK" : `⛔ ${sim.fault}`;
+  simFault.className = sim.fault === "OK" ? "ok" : "danger";
   simSerial.textContent = serialCmd;
-  simPwm.textContent = `L: ${prevL} | R: ${prevR}`;
-  offsetEl.setAttribute("aria-valuenow", offsetEl.value);
-  curveEl.setAttribute("aria-valuenow", curveEl.value);
-  distEl.setAttribute("aria-valuenow", distEl.value);
+  simPwm.textContent = `L: ${sim.left} | R: ${sim.right}`;
+  offsetEl.setAttribute("aria-valuetext", `${offsetEl.value} pixels`);
+  curveEl.setAttribute("aria-valuetext", `${curveEl.value} pixels`);
+  distEl.setAttribute("aria-valuetext", `${distEl.value} centimetres`);
+  // Announce only changes of state, not every animation frame.
+  announce(status.replace(/ error=[+-]?\d+/, ""));
+}
+
+function announce(message) {
+  if (message === lastAnnouncement) return;
+  lastAnnouncement = message;
+  simAnnouncer.textContent = message;
 }
 
 function updateSyntheticSim() {
@@ -344,11 +300,9 @@ webcamBtn.addEventListener("click", async () => {
 // Explicit fault reset mirroring Arduino 'R' command
 resetFaultBtn.addEventListener("click", () => {
   const dist = parseInt(distEl.value, 10);
-  if (dist >= STOP_CM) {
-    latchedFault = "OK";
-    fsmMode = "GO";
-  }
-  updateSyntheticSim();
+  sim = SimCore.resetFault(sim, dist);
+  showNotice(dist >= STOP_CM ? "" : `Reset blocked: obstacle is closer than ${STOP_CM} cm.`);
+  if (!webcamStream) updateSyntheticSim();
 });
 
 const PRESETS = {
@@ -368,13 +322,17 @@ document.querySelectorAll("[data-preset]").forEach((btn) => {
       autoBtn.setAttribute("aria-pressed", "false");
       autoBtn.textContent = "Auto-Drive Sweep";
     }
-    if (p.dist >= STOP_CM) latchedFault = "OK";
-    fsmMode = "GO";
+    // Choosing a scenario starts a fresh simulated run (like power-cycling the Uno).
+    sim = SimCore.initialState();
+    showNotice("");
     offsetEl.value = p.offset;
     curveEl.value = p.curve;
     distEl.value = p.dist;
     presentEl.checked = p.visible;
     updateSyntheticSim();
+    // Second decision after the robot's settle delay, so a drift shows STOP and then NUDGE.
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => { if (!webcamStream && !sweepTimer) updateSyntheticSim(); }, 350);
   });
 });
 
@@ -389,15 +347,15 @@ autoBtn.addEventListener("click", () => {
     autoBtn.textContent = "Auto-Drive Sweep";
     return;
   }
-  latchedFault = "OK";
+  sim = SimCore.initialState();
   autoBtn.setAttribute("aria-pressed", "true");
   autoBtn.textContent = "Stop Sweep";
   let tick = 0;
   sweepTimer = setInterval(() => {
     tick += 0.08;
-    if (parseInt(distEl.value, 10) >= STOP_CM && latchedFault !== "OK") latchedFault = "OK";
     offsetEl.value = Math.round(55 * Math.sin(tick));
     curveEl.value = Math.round(30 * Math.cos(tick * 1.3));
+    // The sweep never auto-clears a latch: only "Reset Latch (R)" does, as on the robot.
     distEl.value = tick % 12 > 9.5 ? 14 : 85;
     updateSyntheticSim();
   }, 50);

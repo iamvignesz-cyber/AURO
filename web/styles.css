@@ -9,22 +9,6 @@
   --warn: #f59e0b;
   --danger: #ef4444;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f8fafc;
-    --card: #ffffff;
-    --border: #cbd5e1;
-    --text: #0f172a;
-    --muted: #334155;
-    --accent: #047857;
-    --accent-bright: #065f46;
-  }
-  .topbar { background: rgba(248, 250, 252, 0.92); }
-  .chip, .btn-small { background: #e2e8f0; color: #0f172a; }
-  code { background: rgba(4, 120, 87, 0.12); color: #065f46; }
-  .telemetry-box, .transcript-box { background: #f1f5f9; }
-}
-
 * { box-sizing: border-box; }
 .skip-link {
   position: absolute; left: -9999px; top: 0;
@@ -226,4 +210,34 @@ h3 { margin: 0 0 0.8rem; font-size: 1.08rem; }
   border-top: 1px solid var(--border); padding: 1.5rem 0 2.5rem;
   display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;
   color: var(--muted); font-size: 0.85rem;
+}
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.video-missing { padding: 0 0.95rem; }
+.sim-grid > *, .two-col > *, .bench-grid > *, .hero > * { min-width: 0; }
+.two-col .card { overflow-x: auto; }
+.toggle-row { flex-wrap: wrap; gap: 0.5rem; }
+.sim-controls input[type="range"] { min-height: 44px; }
+section[id] { scroll-margin-top: 5rem; }
+@media (forced-colors: active) { .bar > div, .dot { border: 1px solid CanvasText; } }
+.pin-table tbody th { color: var(--text); font-weight: 400; }
+/* Light theme stays last so it overrides the dark base rules above. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f8fafc; --card: #ffffff; --border: #cbd5e1; --text: #0f172a; --muted: #334155;
+    --accent: #047857; --accent-bright: #065f46; --warn: #92400e; --danger: #b91c1c;
+  }
+  .topbar { background: rgba(248, 250, 252, 0.95); }
+  .chip, .btn-small { background: #e2e8f0; }
+  code { background: rgba(4, 120, 87, 0.12); color: #065f46; }
+  .telemetry-box, .transcript-box { background: #f1f5f9; }
+  .skip-link { color: #ffffff; }
+  .bar { background: #e2e8f0; }
+}
+@media (max-width: 700px) {
+  .topbar { position: static; }
+  section[id] { scroll-margin-top: 0; }
 }

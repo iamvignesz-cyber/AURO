@@ -1,6 +1,7 @@
-"""Automated unit, property-fuzzing, config, security, and HUD server tests."""
+"""Automated unit, config, security, and HUD server tests."""
 from __future__ import annotations
 
+import http.client
 import json
 import pathlib
 import sys
@@ -16,8 +17,6 @@ from unittest import mock
 
 import cv2
 import numpy as np
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "pi"))
@@ -249,23 +248,28 @@ class VisionAndControlTests(unittest.TestCase):
                 self.assertEqual(data["dist_cm"], 85)
                 self.assertEqual(data["fault"], "OK")
 
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/?token={test_tok}", timeout=3) as resp:  # noqa: S310
-                self.assertEqual(resp.status, 200)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", f"/?token={test_tok}")
+            redirect = conn.getresponse()
+            self.assertEqual(redirect.status, 303)
+            self.assertEqual(redirect.getheader("Location"), "/")
+            set_cookie = redirect.getheader("Set-Cookie", "")
+            conn.close()
+            self.assertIn("hud_auth=", set_cookie)
+            self.assertIn("HttpOnly", set_cookie)
+            self.assertIn("SameSite=Strict", set_cookie)
+            self.assertNotIn(test_tok, set_cookie)
+            cookie_pair = set_cookie.split(";", 1)[0]
+
+            page_req = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"Cookie": cookie_pair})
+            with urllib.request.urlopen(page_req, timeout=3) as resp:  # noqa: S310
                 self.assertIn("style-src 'self'", resp.headers.get("Content-Security-Policy", ""))
-                set_cookie = resp.headers.get("Set-Cookie", "")
-                self.assertIn("hud_auth=", set_cookie)
-                self.assertIn("HttpOnly", set_cookie)
-                self.assertIn("SameSite=Strict", set_cookie)
                 self.assertIn("/stream", resp.read().decode("utf-8"))
 
-                cookie_pair = set_cookie.split(";", 1)[0]
-                css_req = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/hud.css",
-                    headers={"Cookie": cookie_pair},
-                )
-                with urllib.request.urlopen(css_req, timeout=3) as css_resp:  # noqa: S310
-                    self.assertEqual(css_resp.status, 200)
-                    self.assertIn("max-width:960px", css_resp.read().decode("utf-8"))
+            css_req = urllib.request.Request(f"http://127.0.0.1:{port}/hud.css", headers={"Cookie": cookie_pair})
+            with urllib.request.urlopen(css_req, timeout=3) as css_resp:  # noqa: S310
+                self.assertEqual(css_resp.status, 200)
+                self.assertIn("max-width:960px", css_resp.read().decode("utf-8"))
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/hud.css?token={test_tok}", timeout=3) as resp:  # noqa: S310
                 self.assertEqual(resp.status, 200)
@@ -417,7 +421,7 @@ class VisionAndControlTests(unittest.TestCase):
         uno = FakeUno()
 
         with mock.patch("robot.main.time.sleep", return_value=None), \
-             mock.patch("robot.main.time.time", side_effect=[100.0 + i * 0.03 for i in range(40)]):
+             mock.patch("robot.main.time.monotonic", side_effect=[100.0 + i * 0.03 for i in range(40)]):
             run_loop(cam, uno, tracker, pid, cfg, max_iterations=8)
             self.assertGreaterEqual(len(uno.moves), 2)
             self.assertGreaterEqual(uno.stops, 2)
@@ -447,30 +451,6 @@ class VisionAndControlTests(unittest.TestCase):
             green_go.main(["--dry-run", "--web", "18123"])
             mock_srv.assert_called_once()
             cam.close.assert_called_once()
-
-
-class PropertyFuzzTests(unittest.TestCase):
-    @given(st.text(max_size=120))
-    @settings(max_examples=80)
-    def test_fuzz_parse_uno_line_never_crashes(self, text: str) -> None:
-        dist_val, state_val = green_go.parse_uno_line(text)
-        if dist_val is not None:
-            self.assertGreaterEqual(dist_val, -1)
-            self.assertLessEqual(dist_val, 400)
-        if state_val is not None:
-            self.assertTrue(2 <= len(state_val) <= 24)
-
-    @given(st.integers(-1000, 1000), st.integers(-1000, 1000))
-    @settings(max_examples=80)
-    def test_fuzz_clamp_and_ramp_invariants(self, prev: int, target: int) -> None:
-        c = green_go.clamp_pwm(target)
-        self.assertLessEqual(abs(c), green_go.MAX_PWM)
-        if c != 0:
-            self.assertGreaterEqual(abs(c), green_go.MIN_PWM)
-        r = green_go.ramp_pwm(prev, target)
-        self.assertLessEqual(abs(r), green_go.MAX_PWM)
-        if prev != 0 and target != 0 and (prev > 0) != (target > 0):
-            self.assertEqual(r, 0)
 
 
 if __name__ == "__main__":

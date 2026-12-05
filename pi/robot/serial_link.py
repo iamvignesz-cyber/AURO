@@ -64,7 +64,7 @@ class Uno:
         time.sleep(2.2)
         self.ser.reset_input_buffer()
         self.ser.write(b"P\n")
-        reply = self.ser.readline().decode(errors="ignore").strip()
+        reply = self._await_reply(("PONG",))
         if reply != "PONG":
             try:
                 self.ser.close()
@@ -76,6 +76,24 @@ class Uno:
         self.fault_state = "OK"
         self.connected = True
         self._last_rx_ts = time.monotonic()
+
+    def _await_reply(self, prefixes: tuple[str, ...], timeout_s: float = 0.25, max_lines: int = 12) -> str:
+        """Read lines until one starts with an expected prefix; return the last line seen.
+
+        Bounded by both time and line count. Telemetry already queued ahead of the
+        reply (for example a late ``D,...``) is skipped.
+        """
+        deadline = time.monotonic() + timeout_s
+        last = ""
+        for _ in range(max_lines):
+            line = self.ser.readline().decode(errors="ignore").strip()
+            if line:
+                last = line
+                if line.startswith(prefixes):
+                    break
+            if time.monotonic() >= deadline:
+                break
+        return last
 
     def _safe_write(self, payload: bytes) -> bool:
         if not self.connected:
@@ -110,11 +128,12 @@ class Uno:
 
     def reset_fault(self) -> bool:
         """Request explicit fault reset; succeeds only if Arduino sensor check passes."""
-        if not self._safe_write(b"R\n"):
+        if not self.connected:
             return False
         try:
-            with self._lock:
-                reply = self.ser.readline().decode(errors="ignore").strip()
+            with self._lock:  # hold across write + read so no other command interleaves
+                self.ser.write(b"R\n")
+                reply = self._await_reply(("OK,RESET", "ERR,RESET_BLOCKED"))
             if reply.startswith("OK,RESET"):
                 self.fault_state = "OK"
                 self._last_rx_ts = time.monotonic()

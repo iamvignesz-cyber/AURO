@@ -54,8 +54,8 @@
             <span class="kpi-lbl">&lt; 20 cm Obstacle &amp; Sensor Fault Lockout</span>
           </div>
           <div class="kpi">
-            <span class="kpi-val">7 + 15</span>
-            <span class="kpi-lbl">C++ Firmware, Python &amp; Web Safety Tests</span>
+            <span class="kpi-val">4 layers</span>
+            <span class="kpi-lbl">Firmware, Python, Closed-Loop &amp; Simulator Tests</span>
           </div>
         </div>
 
@@ -71,11 +71,12 @@
       </div>
 
       <div class="hero-video-card">
-        <video id="demoVideo" controls autoplay muted loop playsinline preload="metadata" poster="images/assembled-hardware.webp" aria-label="Meta Monkey 4WD Green Line Following Robot narrated hardware and simulation video">
+        <video id="demoVideo" controls muted loop playsinline preload="metadata" poster="images/assembled-hardware.webp" aria-label="Meta Monkey 4WD Green Line Following Robot narrated hardware and simulation video">
           <source src="demo.mp4" type="video/mp4" />
           <track kind="captions" src="captions.vtt" srclang="en" label="English" default />
           Your browser does not support HTML5 video.
         </video>
+        <p id="videoMissing" class="sim-notice video-missing is-hidden" role="status">demo.mp4 is not available in this copy. The transcript below covers the same content.</p>
         <div class="video-caption">
           <span><strong>demo.mp4</strong> · 55.5 s · 1280×720 H.264 + Voiceover &amp; Captions</span>
           <a href="demo.mp4" download>Download MP4 ↓</a>
@@ -114,17 +115,17 @@
           <label for="tapeOffset">
             Tape Lateral Offset: <strong id="offsetReadout">+0 px</strong>
           </label>
-          <input id="tapeOffset" type="range" min="-120" max="120" value="0" aria-valuemin="-120" aria-valuemax="120" aria-valuenow="0" />
+          <input id="tapeOffset" type="range" min="-120" max="120" value="0" />
 
           <label for="tapeCurve">
             Far-Band Lookahead Curve: <strong id="curveReadout">+0 px</strong>
           </label>
-          <input id="tapeCurve" type="range" min="-60" max="60" value="0" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="0" />
+          <input id="tapeCurve" type="range" min="-60" max="60" value="0" />
 
           <label for="obstacleDist">
             HC-SR04 Ultrasonic Distance: <strong id="distReadout">85 cm</strong>
           </label>
-          <input id="obstacleDist" type="range" min="5" max="150" value="85" aria-valuemin="5" aria-valuemax="150" aria-valuenow="85" />
+          <input id="obstacleDist" type="range" min="5" max="150" value="85" />
 
           <div class="toggle-row">
             <label><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
@@ -137,7 +138,8 @@
           <video id="webcamFeed" autoplay playsinline muted class="is-hidden"></video>
           <p id="webcamNotice" class="sim-notice is-hidden" role="status" aria-live="polite"></p>
 
-          <div class="telemetry-box" aria-live="polite" aria-label="Live simulated robot telemetry">
+          <p id="simAnnouncer" class="visually-hidden" role="status" aria-live="polite"></p>
+          <div class="telemetry-box" role="group" aria-label="Live simulated robot telemetry">
             <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
             <div><span>Tracking Confidence</span><strong id="simConf">1.00</strong></div>
             <div><span>FSM / Safety State</span><strong id="simState" class="ok">ON TAPE - FORWARD</strong></div>
@@ -162,7 +164,7 @@
       <div class="section-head">
         <div>
           <span class="eyebrow">INNOVATION, NOVELTY &amp; WHERE IT DIFFERS</span>
-          <h2>6 Real-World Deployments &amp; No-BS Engineering Comparison</h2>
+          <h2>6 Proposed Deployments &amp; Engineering Comparison</h2>
         </div>
         <p class="section-sub">Traditional IR arrays fail on colored tape and glossy glare, while buried guidewires cost thousands to reroute. Meta Monkey pairs ROI-only OpenCV vision with a deterministic AVR safety slave.</p>
       </div>
@@ -176,7 +178,7 @@
         <article class="card usecase-card">
           <span class="uc-tag">2. HEALTHCARE</span>
           <h3>Hospital Pharmacy Carts</h3>
-          <p>Zero-RF optical guidance navigates glossy hospital corridors and smooth curves without interfering with clinical equipment. <em>Limit:</em> wet-floor glare needs venue HSV calibration.</p>
+          <p>Proposed use: optical tape guidance needs no floor wiring or radio beacons along glossy corridors. <em>Limit:</em> wet-floor glare needs venue HSV calibration.</p>
         </article>
         <article class="card usecase-card">
           <span class="uc-tag">3. SMART MANUFACTURING</span>
@@ -196,18 +198,19 @@
         <article class="card usecase-card">
           <span class="uc-tag">6. COLD STORAGE</span>
           <h3>Dark-Aisle Inspection Bots</h3>
-          <p>Featureless concrete aisles defeat visual SLAM; an onboard LED bar + locked HSV thresholds maintain deterministic lane tracking where SLAM drifts.</p>
+          <p>Featureless concrete aisles defeat visual SLAM; proposed use: add an LED bar (not in the current build) and lock HSV thresholds to track tape.</p>
         </article>
       </div>
 
-      <div class="card comparison-card">
+      <div class="card comparison-card" role="region" aria-label="Comparison matrix" tabindex="0">
         <h3>Where Meta Monkey Differs (Comparison Matrix)</h3>
         <table class="pin-table">
-          <thead><tr><th>Capability</th><th>Bottom IR Array</th><th>Buried Inductive Wire</th><th>LiDAR / ROS SLAM</th><th>Meta Monkey (Ours)</th></tr></thead>
+          <caption class="visually-hidden">Line-following approaches compared by capability</caption>
+          <thead><tr><th scope="col">Capability</th><th scope="col">Bottom IR Array</th><th scope="col">Buried Inductive Wire</th><th scope="col">LiDAR / ROS SLAM</th><th scope="col">Meta Monkey (Ours)</th></tr></thead>
           <tbody>
-            <tr><td>Colored Tape &amp; Glare</td><td>Fails on green contrast</td><td>N/A (floor trench)</td><td>Works (heavy compute)</td><td><strong>ROI HSV + Connected Components</strong></td></tr>
-            <tr><td>OS Hang / Sensor Fault</td><td>No hardware latch</td><td>Industrial PLC</td><td>Depends on node watchdog</td><td><strong>500 ms AVR Watchdog + <code>-1</code> Fail-Safe</strong></td></tr>
-            <tr><td>Rerouting Cost &amp; BOM</td><td><code>&lt;$5</code> tape / <code>~$25</code> bot</td><td><code>$2,000+</code> floor work</td><td><code>$400–$1,200+</code> BOM</td><td><strong><code>&lt;$5</code> tape / <code>~$110</code> split-compute BOM</strong></td></tr>
+            <tr><th scope="row">Colored Tape &amp; Glare</th><td>Fails on green contrast</td><td>N/A (floor trench)</td><td>Works (heavy compute)</td><td><strong>ROI HSV + Connected Components</strong></td></tr>
+            <tr><th scope="row">OS Hang / Sensor Fault</th><td>No hardware latch</td><td>Industrial PLC</td><td>Depends on node watchdog</td><td><strong>500 ms AVR Watchdog + <code>-1</code> Fail-Safe</strong></td></tr>
+            <tr><th scope="row">Rerouting Cost &amp; BOM</th><td><code>&lt;$5</code> tape / <code>~$25</code> bot</td><td><code>$2,000+</code> floor work</td><td><code>$400–$1,200+</code> BOM</td><td><strong><code>&lt;$5</code> tape / <code>~$110</code> split-compute BOM</strong></td></tr>
           </tbody>
         </table>
       </div>
@@ -260,12 +263,13 @@
         <div class="card">
           <h3>Arduino Uno &amp; L298N Pin Matrix</h3>
           <table class="pin-table">
-            <thead><tr><th>Signal</th><th>Uno Pin</th><th>Hardware Connection</th></tr></thead>
+            <caption class="visually-hidden">Arduino Uno pin assignments</caption>
+            <thead><tr><th scope="col">Signal</th><th scope="col">Uno Pin</th><th scope="col">Hardware Connection</th></tr></thead>
             <tbody>
-              <tr><td><code>ENA / ENB</code></td><td><code>D5 / D6</code></td><td>L298N Left / Right PWM (jumper caps removed)</td></tr>
-              <tr><td><code>IN1 / IN2</code></td><td><code>D7 / D8</code></td><td>L298N Left-pair direction (<code>OUT1/OUT2</code>)</td></tr>
-              <tr><td><code>IN3 / IN4</code></td><td><code>D9 / D10</code></td><td>L298N Right-pair direction (<code>OUT3/OUT4</code>)</td></tr>
-              <tr><td><code>ECHO / TRIG</code></td><td><code>D11 / D12</code></td><td>HC-SR04 Ultrasonic (<code>60 ms</code> poll, <code>&lt; 20 cm</code> stop)</td></tr>
+              <tr><th scope="row"><code>ENA / ENB</code></th><td><code>D5 / D6</code></td><td>L298N Left / Right PWM (jumper caps removed)</td></tr>
+              <tr><th scope="row"><code>IN1 / IN2</code></th><td><code>D7 / D8</code></td><td>L298N Left-pair direction (<code>OUT1/OUT2</code>)</td></tr>
+              <tr><th scope="row"><code>IN3 / IN4</code></th><td><code>D9 / D10</code></td><td>L298N Right-pair direction (<code>OUT3/OUT4</code>)</td></tr>
+              <tr><th scope="row"><code>ECHO / TRIG</code></th><td><code>D11 / D12</code></td><td>HC-SR04 Ultrasonic (<code>60 ms</code> poll, <code>&lt; 20 cm</code> stop)</td></tr>
             </tbody>
           </table>
         </div>
@@ -279,7 +283,7 @@
           <span class="eyebrow">REPRODUCIBLE BENCHMARKS &amp; CI</span>
           <h2>Measured Latency, Accuracy &amp; Hardware-in-the-Loop Tests</h2>
         </div>
-        <a class="btn-outline" href="https://github.com/iamvignesz-cyber/AURO/actions" target="_blank" rel="noopener noreferrer">GitHub Actions CI (Passing) ↗</a>
+        <a class="btn-outline" href="https://github.com/iamvignesz-cyber/AURO/actions" target="_blank" rel="noopener noreferrer">GitHub Actions CI ↗</a>
       </div>
 
       <div class="bench-grid">
@@ -303,9 +307,9 @@
         <div class="card bench-card">
           <h3>Automated Verification Scope (No Hardware Claims Fabricated)</h3>
           <ul class="spec-list">
-            <li><strong>Arduino C++ Firmware Tests (<code>7/7</code> via <code>g++</code> + <code>cppcheck</code>):</strong> Verified fail-safe <code>-1</code> ultrasonic fault latch, persistent <code>&lt; 20 cm</code> obstacle latch, <code>500 ms</code> pulse watchdog, <code>E</code> E-stop, <code>R</code> reset check, and malformed packet rejection.</li>
-            <li><strong>Python &amp; Web Unit Tests (<code>15+</code> tests, <code>&gt;93%</code> coverage via <code>pytest</code> + <code>hypothesis</code>):</strong> Connected-component reflection rejection, PID anti-windup, PWM slew-rate limiting, fail-closed HUD auth (<code>401</code>/<code>429</code>/<code>200</code>), WCAG 2.2 AA &amp; strict CSP checks, and serial disconnect safety.</li>
-            <li><strong>Serial Protocol Integration Test (Linux PTY):</strong> Verified <code>P→PONG</code>, <code>D</code> polling, <code>M</code> driving, <code>NUDGE</code> recovery, and obstacle stops.</li>
+            <li><strong>Arduino C++ Firmware Tests (<code>9</code> scenarios via <code>g++</code>, <code>cppcheck</code> in CI):</strong> Fail-safe <code>-1</code> ultrasonic fault latch, persistent <code>&lt; 20 cm</code> obstacle latch, <code>500 ms</code> pulse watchdog, <code>E</code> E-stop, <code>R</code> reset check, and malformed packet rejection.</li>
+            <li><strong>Python &amp; Web Tests (<code>pytest</code> + <code>hypothesis</code>, <code>90%</code> coverage gate):</strong> Reflection rejection, camera-resolution handling, PID anti-windup, PWM slew limiting, strict config, HUD auth and DNS-rebinding checks, accessibility and CSP checks.</li>
+            <li><strong>Closed-Loop Protocol Test:</strong> The Pi serial client drives the real firmware logic compiled for the host: handshake, driving, obstacle and sensor latches, and explicit reset.</li>
             <li><strong>Pending Physical Validation:</strong> End-to-end Pi 4 camera FPS, floor-track latency, and battery runtime are marked <code>TO BE MEASURED ON PI 4</code> via <code>./scripts/bench_pi.sh</code>.</li>
           </ul>
         </div>
@@ -318,6 +322,7 @@
     <a href="https://github.com/iamvignesz-cyber/AURO" target="_blank" rel="noopener noreferrer">github.com/iamvignesz-cyber/AURO</a>
   </footer>
 
+  <script defer src="sim-core.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

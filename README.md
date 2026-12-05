@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/iamvignesz-cyber/AURO/actions/workflows/ci.yml/badge.svg)](https://github.com/iamvignesz-cyber/AURO/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/iamvignesz-cyber/AURO/actions/workflows/codeql.yml/badge.svg)](https://github.com/iamvignesz-cyber/AURO/actions/workflows/codeql.yml)
-[![Coverage](https://img.shields.io/badge/coverage-93%25-brightgreen)](CHECKS.md)
+[![Coverage gate](https://img.shields.io/badge/coverage_gate-%E2%89%A590%25-brightgreen)](CHECKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
 > Built for **VIT — Clash of Commits (Major League Hacking / IEEE RAS)**  
@@ -30,7 +30,7 @@
 2. **True Latched Obstacle & E-Stop Lockout**: Two consecutive pings `< 20 cm` latch `FAULT_OBSTACLE`; `E` latches `FAULT_ESTOP`. Once latched, the Arduino **rejects all `M` commands (`ERR,LATCHED`)** even if the obstacle moves away, until an explicit **`R`** reset succeeds *and* a fresh ping reads `>= 20 cm`.
 3. **500 ms Communication Watchdog**: Every `M` pulse duration is clamped to `1..500 ms`. If the Pi hangs or disconnects, motors stop automatically within `0.5 s`.
 4. **Serial Disconnect & Camera Stall Protection (`pi/green_go.py`)**: Disconnected USB serial (`SERIAL_DISCONNECTED`) or stale camera frames (`> 0.5 s`) immediately halt motion.
-5. **Localhost-Default Read-Only Diagnostics (Fail-Closed)**: The `:8080` MJPEG/JSON HUD binds to **`127.0.0.1` by default**, exposes **zero motor-control endpoints**, requires `--hud-token` (or `HUD_TOKEN`) and **fails closed** on non-loopback `--host` binding without a token, and enforces strict CSP (`style-src 'self'`).
+5. **Localhost-Default Read-Only Diagnostics (Fail-Closed)**: The `:8080` MJPEG/JSON HUD binds to **`127.0.0.1` by default**, exposes **zero motor-control endpoints**, rejects non-local `Host` headers when no token is set, requires `--hud-token` (or `HUD_TOKEN`) and **fails closed** on non-loopback `--host` binding without a token, and enforces strict CSP (`style-src 'self'`).
 6. **Power & Battery Safety Note**: The `3S 18650` pack (`11.1 V` nominal, `12.6 V` charged) feeds the L298N (`~2 V` drop). `MAX_PWM_ABS = 175` (~68% duty) caps effective RMS motor voltage within safe `6 V` BO gearmotor limits; **always use a protected 3S BMS / inline fuse** on the battery pack.
 
 ---
@@ -39,7 +39,9 @@
 
 - [**Complete A-to-Z Hardware Engineering Guide**](docs/HARDWARE_A_TO_Z.md) — BOM, dual-rail power schematic, Arduino `D5..D12` pinout, 4WD parallel motor wiring, and calibration steps.
 - [**Innovation, Novelty & Brutally Honest Comparison**](docs/NOVELTY_AND_COMPARISON.md) — Comparison vs. IR arrays, buried wires, and LiDAR ROS bots, plus 6 real-world deployments with engineering limits.
-- [**Benchmarks & Verification Methodology**](docs/BENCHMARKS.md) — Synthetic compute budget vs. real `30 FPS` camera ceiling, C++ firmware tests, Python unit tests, PTY serial integration, and pending physical track checks.
+- [**Benchmarks & Verification Methodology**](docs/BENCHMARKS.md) — Synthetic compute budget vs. real `30 FPS` camera ceiling, C++ firmware tests, Python unit tests, closed-loop firmware tests, and pending physical track checks.
+- [**Requirement Traceability**](docs/TRACEABILITY.md) — each problem and safety requirement mapped to code and tests.
+- [**Changelog**](CHANGELOG.md)
 - [**Security Policy**](SECURITY.md) | [**Deployment Guide**](DEPLOY.md) | [**Verification Log**](CHECKS.md) | [**Troubleshooting & Contributing**](CONTRIBUTING.md)
 
 | Top Deck & Wiring | Front Clearance & Standoffs | Underside Bay | Dual BO Motors |
@@ -94,20 +96,26 @@ HUD_TOKEN="your-secret-token" python3 pi/green_go.py --host 0.0.0.0 --camera 0 -
   ```bash
   gcloud run deploy meta-monkey-demo --source . --platform managed --allow-unauthenticated --port 8080
   ```
-- **Vercel Mirror (`vercel.json`)**: Deployed at https://meta-monkey-4wd-robot.vercel.app (serves `web/` with `nosniff`, `Referrer-Policy`, and `Permissions-Policy: camera=(self)` headers).
+- **Vercel Mirror (`vercel.json`)**: Deployed at https://meta-monkey-4wd-robot.vercel.app (serves `web/` with a strict CSP, `nosniff`, `Referrer-Policy`, and a camera-only `Permissions-Policy`).
 
 ---
 
 ## Automated Tests & Known Limitations
 
 ```bash
-# 1. Arduino C++ firmware static analysis + unit tests (7/7 safety scenarios)
-cppcheck --enable=warning,performance,portability --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
+pip install -r pi/requirements.txt -r pi/requirements-dev.txt
+
+# Firmware: static analysis + host unit tests
+cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
 g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test && /tmp/fw_test
 
-# 2. Python unit tests (9/9) + bash syntax + synthetic compute benchmark
-bash -n pi/cam_setup.sh
-python3 -m unittest discover -s tests -v
+# Python: unit, regression, property, parity and Pi <-> firmware closed-loop tests
+pytest --cov=pi/robot --cov-fail-under=90
+
+# Browser simulator logic (Node 22)
+node --test tests/test_sim_core.mjs
+
+# Synthetic compute benchmark
 python3 tests/benchmark.py --iterations 200
 ```
 

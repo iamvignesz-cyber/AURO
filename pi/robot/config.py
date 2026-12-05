@@ -6,11 +6,11 @@ import math
 import pathlib
 import re
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 DEFAULT_CONFIG_PATH = pathlib.Path(__file__).resolve().parent.parent / "config.json"
-_PORT_RE = re.compile(r"^(?:auto|/dev/tty(?:ACM|USB|S|AMA)\d+|/dev/pts/\d+|COM\d+)$")
+_PORT_RE = re.compile(r"(?:auto|/dev/tty(?:ACM|USB|S|AMA)\d+|/dev/pts/\d+|COM\d+)", re.ASCII)
 _V4L_RE = re.compile(r"^/dev/(?:video\d+|v4l/by-(?:id|path)/[A-Za-z0-9._:-]+)$")
 _VIDEO_EXTS = {".avi", ".mp4", ".mkv", ".mjpg"}
 
@@ -103,60 +103,49 @@ class RobotConfig:
                 raise ValueError("Invalid HSV bounds in green_lo/green_hi")
 
 
+def _coerce(name: str, value: Any, default: Any) -> Any:
+    """Convert one JSON value to the type of its dataclass default, rejecting lossy input."""
+    if isinstance(default, str):
+        if not isinstance(value, str):
+            raise ValueError(f"Config '{name}' must be a string")
+        return value.strip()
+    if isinstance(default, tuple):
+        if not isinstance(value, list) or len(value) != len(default):
+            raise ValueError(f"Config '{name}' must be a {len(default)}-element array")
+        return tuple(_coerce(name, item, default[0]) for item in value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"Config '{name}' must be a number")
+    if isinstance(default, int):
+        if not math.isfinite(value) or value != int(value):
+            raise ValueError(f"Config '{name}' must be a whole number")
+        return int(value)
+    return float(value)
+
+
+def _parse_section(raw: Any, defaults: Any, label: str) -> dict[str, Any]:
+    """Validate keys and value types of a JSON object against a dataclass instance."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"Config {label} must be a JSON object")
+    known = {f.name for f in fields(defaults)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        # A misspelt safety setting must not silently fall back to its default.
+        raise ValueError(f"Unknown config key(s) in {label}: {', '.join(unknown)}")
+    return {
+        key: value if key == "pid" else _coerce(key, value, getattr(defaults, key))
+        for key, value in raw.items()
+    }
+
+
 def load_config(path: str | pathlib.Path | None = None) -> RobotConfig:
-    """Load and validate RobotConfig from JSON file."""
+    """Load and strictly validate RobotConfig from a JSON file."""
     cfg_path = pathlib.Path(path) if path else DEFAULT_CONFIG_PATH
     with open(cfg_path, "r", encoding="utf-8") as fh:
-        raw_obj: Any = json.load(fh)
-    if not isinstance(raw_obj, dict):
-        raise ValueError("Config root must be a JSON object")
-    raw: dict[str, Any] = raw_obj
-    pid_raw = raw.get("pid", {})
-    if not isinstance(pid_raw, dict):
-        raise ValueError("Config 'pid' field must be a JSON object")
-    pid = PidConfig(
-        kp=float(pid_raw.get("kp", 0.28)),
-        ki=float(pid_raw.get("ki", 0.015)),
-        kd=float(pid_raw.get("kd", 0.08)),
-        integral_limit=float(pid_raw.get("integral_limit", 180.0)),
-    )
-    raw_lo = raw.get("green_lo", [35, 55, 45])
-    raw_hi = raw.get("green_hi", [95, 255, 255])
-    if not isinstance(raw_lo, list) or not isinstance(raw_hi, list):
-        raise ValueError("green_lo and green_hi must be 3-element arrays")
-    lo = tuple(int(x) for x in raw_lo)
-    hi = tuple(int(x) for x in raw_hi)
-    if len(lo) != 3 or len(hi) != 3:
-        raise ValueError("green_lo and green_hi must have 3 HSV components")
-    return RobotConfig(
-        green_lo=(lo[0], lo[1], lo[2]),
-        green_hi=(hi[0], hi[1], hi[2]),
-        width=int(raw.get("width", 320)),
-        height=int(raw.get("height", 240)),
-        near_top=int(raw.get("near_top", 170)),
-        near_bot=int(raw.get("near_bot", 240)),
-        far_top=int(raw.get("far_top", 90)),
-        far_bot=int(raw.get("far_bot", 170)),
-        min_pixels=int(raw.get("min_pixels", 300)),
-        band_min_area=int(raw.get("band_min_area", 80)),
-        center_offset=float(raw.get("center_offset", 0.0)),
-        out_tol_px=float(raw.get("out_tol_px", 30.0)),
-        in_tol_px=float(raw.get("in_tol_px", 15.0)),
-        forward_pwm=int(raw.get("forward_pwm", 150)),
-        max_pwm=int(raw.get("max_pwm", 175)),
-        min_pwm=int(raw.get("min_pwm", 130)),
-        pivot_pwm=int(raw.get("pivot_pwm", 135)),
-        max_pwm_step=int(raw.get("max_pwm_step", 40)),
-        pid=pid,
-        settle_s=float(raw.get("settle_s", 0.35)),
-        recentre_timeout_s=float(raw.get("recentre_timeout_s", 12.0)),
-        line_loss_grace_frames=int(raw.get("line_loss_grace_frames", 2)),
-        stop_cm=int(raw.get("stop_cm", 20)),
-        cmd_ms=int(raw.get("cmd_ms", 200)),
-        frame_timeout_s=float(raw.get("frame_timeout_s", 0.5)),
-        web_host=str(raw.get("web_host", "127.0.0.1")).strip(),
-        web_port=int(raw.get("web_port", 8080)),
-    )
+        raw: Any = json.load(fh)
+    values = _parse_section(raw, RobotConfig(), "root")
+    if "pid" in values:
+        values["pid"] = PidConfig(**_parse_section(values["pid"], PidConfig(), "'pid'"))
+    return RobotConfig(**values)
 
 
 def validate_camera_source(camera: str) -> int | str:
@@ -197,6 +186,6 @@ def validate_camera_source(camera: str) -> int | str:
 def validate_serial_port(port: str) -> str:
     """Validate serial port identifier against safe device naming patterns."""
     cleaned = port.strip()
-    if not _PORT_RE.match(cleaned):
+    if not _PORT_RE.fullmatch(cleaned):
         raise ValueError(f"Invalid serial port format: {port!r}")
     return cleaned

@@ -150,6 +150,11 @@ void updateSafetyFromPing(int cm) {
 void handleLine() {
   buf[n] = 0;
   if (n == 0) return;
+  if (strlen(buf) != n) {  // embedded NUL would hide trailing bytes from the parser
+    stopMotors();
+    Serial.println("ERR,UNKNOWN");
+    return;
+  }
 
   if (buf[0] == 'P' && buf[1] == '\0') {
     Serial.println("PONG");

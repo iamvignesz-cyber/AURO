@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -38,7 +39,8 @@ class Cam:
         self.stamp: float = 0.0
         self.ok: bool = True
         self.lock = threading.Lock()
-        threading.Thread(target=self._run, daemon=True).start()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
 
     def _run(self) -> None:
         while self.ok:
@@ -46,7 +48,7 @@ class Cam:
             if ret and frame is not None:
                 arr = np.asarray(frame, dtype=np.uint8)
                 with self.lock:
-                    self.frame, self.stamp = arr, time.time()
+                    self.frame, self.stamp = arr, time.monotonic()
             else:
                 time.sleep(0.05)
 
@@ -69,7 +71,11 @@ class Cam:
     def close(self) -> None:
         """Stop capture thread and release camera handle."""
         self.ok = False
-        time.sleep(0.1)
+        self._thread.join(timeout=2.0)
+        if self._thread.is_alive():
+            # Releasing a capture that is still inside read() can crash OpenCV.
+            LOG.warning("Camera thread did not stop in time; leaving release to process exit")
+            return
         self.cap.release()
 
 
@@ -117,7 +123,7 @@ def run_loop(
     last_good_stamp = 0.0
     while max_iterations is None or iters < max_iterations:
         iters += 1
-        now = time.time()
+        now = time.monotonic()  # wall clock can jump (NTP on a Pi) and hide stale frames
         if read_if_new is not None:
             frame, stamp, _is_new = read_if_new(last_stamp)
         else:
@@ -208,6 +214,9 @@ def run_loop(
             update_state(pwm_l=prev_l, pwm_r=prev_r)
 
             if extra_sleep > 0.0:
+                # The nudge pulse expires on the Uno during this settle, so the wheels are at rest.
+                # Keeping the pivot PWM would make the next ramp stall one wheel ("zero crossing").
+                prev_l = prev_r = 0
                 update_state(status=status)
                 LOG.info("%s  dist=%dcm", status, uno.dist)
                 time.sleep(extra_sleep)
@@ -222,13 +231,21 @@ def run_loop(
         time.sleep(0.01)
 
 
+def _raise_interrupt(signum: int, frame: Any) -> None:
+    """Turn SIGTERM into the same clean shutdown path as Ctrl+C."""
+    raise KeyboardInterrupt
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Run vision tracking, PID control loop, Arduino serial safety, and live HTTP HUD."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     cfg_pre = argparse.ArgumentParser(add_help=False)
     cfg_pre.add_argument("--config", default=None)
     pre_ns, _ = cfg_pre.parse_known_args(argv)
-    cfg = load_config(pre_ns.config)
+    try:
+        cfg = load_config(pre_ns.config)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Invalid configuration: {exc}")
     args = parse_args(argv, default_cfg=cfg)
     try:
         src = validate_camera_source(args.camera)
@@ -245,11 +262,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise
 
     try:
-        srv = start_hud_server(args.web, host=args.host, token=args.token)
+        srv = start_hud_server(args.web, host=args.host, token=args.token, cfg=cfg)
     except Exception:
         uno.close()
         cam.close()
         raise
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _raise_interrupt)
     LOG.info("Controller running. Press Ctrl+C to stop.")
     try:
         run_loop(cam, uno, tracker, pid, cfg)

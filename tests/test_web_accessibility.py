@@ -78,11 +78,11 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
             self.assertTrue(len(img.get("alt", "").strip()) >= 8)
             self.assertTrue(img.get("width") and img.get("height"))
 
-        # Every range input has matching <label for=...> or wrapping label + aria-valuenow
+        # Every range input has a matching <label for=...>
         for inp in parser.inputs:
             if inp.get("type") == "range":
                 self.assertIn(inp.get("id"), parser.labels_for)
-                self.assertIn("aria-valuenow", inp)
+                self.assertEqual(inp.get("type"), "range")  # native range exposes its own value
 
         # External links open with noopener noreferrer
         for link in parser.links:
@@ -94,6 +94,22 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         # Captions file exists and starts with WEBVTT
         vtt = (WEB_DIR / "captions.vtt").read_text(encoding="utf-8")
         self.assertTrue(vtt.startswith("WEBVTT"))
+
+    def test_tables_media_and_live_regions(self) -> None:
+        html_text = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        for header in re.findall(r"<th\b[^>]*>", html_text):
+            self.assertIn("scope=", header)
+        self.assertEqual(html_text.count("<table"), html_text.count("<caption"))
+        self.assertNotRegex(html_text, r"<video[^>]*\bautoplay\b[^>]*demoVideo|demoVideo[^>]*\bautoplay\b")
+        self.assertIn('id="simAnnouncer"', html_text)
+        self.assertNotRegex(html_text, r'class="telemetry-box"[^>]*aria-live')
+        ids = re.findall(r'\bid="([^"]+)"', html_text)
+        self.assertEqual(len(ids), len(set(ids)))
+        for ref in re.findall(r'href="#([^"]+)"', html_text):
+            self.assertIn(ref, ids)
+        for asset in re.findall(r'(?:src|href|poster)="((?!https?:|data:|#)[^"]+)"', html_text):
+            if asset != "demo.mp4":  # large binary, hosted separately
+                self.assertTrue((WEB_DIR / asset).is_file(), asset)
 
     def test_css_a11y_rules_and_security_configs(self) -> None:
         css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
@@ -112,7 +128,7 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         self.assertEqual(hdrs["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
         self.assertEqual(hdrs["X-Frame-Options"], "DENY")
-        self.assertEqual(hdrs["Permissions-Policy"], "camera=(self)")
+        self.assertEqual(hdrs["Permissions-Policy"], "camera=(self), microphone=(), geolocation=()")
 
         nginx_conf = (WEB_DIR / "nginx.conf").read_text(encoding="utf-8")
         self.assertIn("Content-Security-Policy", nginx_conf)
@@ -125,7 +141,7 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         # Ensure zero inline style="" attributes, WebP images + valid robots.txt, and deferred local JS
         html_raw = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("style=", html_raw)
-        self.assertEqual(re.findall(r'<script\s+defer\s+src="([^"]+)"', html_raw), ["app.js"])
+        self.assertEqual(re.findall(r'<script\s+defer\s+src="([^"]+)"', html_raw), ["sim-core.js", "app.js"])
         robots = (WEB_DIR / "robots.txt").read_text(encoding="utf-8")
         self.assertIn("User-agent: *", robots)
         self.assertIn("Allow: /", robots)

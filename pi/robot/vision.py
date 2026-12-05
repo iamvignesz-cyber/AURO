@@ -37,7 +37,7 @@ def band_cx(
 
 
 class VisionTracker:
-    """Pre-allocated ROI-only HSV tracker to minimize per-frame CPU and memory churn."""
+    """ROI-only HSV tracker that reuses its image buffers to limit per-frame memory churn."""
 
     def __init__(self, cfg: RobotConfig | None = None) -> None:
         self.cfg = cfg or _DEFAULT_CFG
@@ -62,10 +62,10 @@ class VisionTracker:
         if frame is None or frame.size == 0:
             return False, 0.0, None, 0.0
 
-        roi = frame[self.roi_top : self.roi_bot, : self.cfg.width]
-        if roi.shape[0] != (self.roi_bot - self.roi_top) or roi.shape[1] != self.cfg.width:
-            resized = np.asarray(cv2.resize(frame, (self.cfg.width, self.cfg.height)), dtype=np.uint8)
-            roi = resized[self.roi_top : self.roi_bot, :]
+        if frame.shape[:2] != (self.cfg.height, self.cfg.width):
+            # Many webcams ignore the requested size: scale, never crop to the top-left corner.
+            frame = np.asarray(cv2.resize(frame, (self.cfg.width, self.cfg.height)), dtype=np.uint8)
+        roi = frame[self.roi_top : self.roi_bot, :]
 
         cv2.GaussianBlur(roi, (5, 5), 0, dst=self._blur_buf)
         cv2.cvtColor(self._blur_buf, cv2.COLOR_BGR2HSV, dst=self._hsv_buf)

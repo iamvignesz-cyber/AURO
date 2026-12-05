@@ -22,10 +22,10 @@ This document clearly separates **synthetic compute-budget benchmarks** from **a
 
 | Test Layer | Method & Scope | Current Status |
 | ---------- | -------------- | -------------- |
-| **1. Arduino C++ Firmware Safety Tests** (`tests/test_arduino_firmware.cpp`) | Compiled with `g++ -std=c++17 -Wall -Wextra -Werror` against mocked `millis`/`pulseIn`/`Serial` | **7/7 scenarios passing** (`pulseIn == 0` fail-safe `-1`, latched `FAULT_OBSTACLE`/`FAULT_SENSOR`/`FAULT_ESTOP`, explicit `R` reset, `500 ms` watchdog, `MAX_PWM_ABS = 175` cap, malformed command rejection) |
+| **1. Arduino C++ Firmware Safety Tests** (`tests/test_arduino_firmware.cpp`) | Compiled with `g++ -std=c++17 -Wall -Wextra -Werror` against mocked `millis`/`pulseIn`/`Serial` | **9/9 scenarios passing** |
 | **2. Firmware Static Analysis** (`cppcheck`) | `--enable=warning,performance,portability` on both `.ino` files | **0 warnings / 0 errors** |
-| **3. Python Unit Tests** (`tests/test_green_go.py`) | Vision, reflection rejection, PID anti-windup, PWM slew-rate limiting, `step_fsm`, HTTP Bearer auth/`404`, serial disconnect handling | **9/9 passing** (Windows & WSL) |
-| **4. Serial Protocol Integration Test** (Linux PTY) | `green_go.py` over a raw non-echoing Linux PTY serial emulator + live HTTP MJPEG camera stream | **Passing** (`P→PONG`, `D`, `M`, `NUDGE`, `OBSTACLE 12 cm`, `NO GREEN`, `/stream`) |
+| **3. Python Tests** (`pytest`) | Vision, control, config, HUD security, serial handling, web accessibility | See [CHECKS.md](../CHECKS.md) |
+| **4. Closed-Loop Firmware Test** (`tests/test_firmware_in_loop.py`) | Pi serial client against the firmware compiled for the host (no physical UART) | **Passing** (drive, latches, reset, malformed input) |
 | **5. Physical Robot Floor-Track Validation** | Physical Pi 4 + C270 + Arduino Uno + 4WD chassis on physical green tape track | **Pending live track benchmark recording** (actual camera FPS, end-to-end latency, stopping distance, battery endurance) |
 
 ---
@@ -35,6 +35,7 @@ This document clearly separates **synthetic compute-budget benchmarks** from **a
 ```bash
 cppcheck --enable=warning,performance,portability --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
 g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test && /tmp/fw_test
-python3 -m unittest discover -s tests -v
+pytest
+node --test tests/test_sim_core.mjs
 python3 tests/benchmark.py --iterations 200
 ```

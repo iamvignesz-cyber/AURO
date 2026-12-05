@@ -1,6 +1,7 @@
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+# nginx.conf returns 404 for build files that land in the web root.
 COPY web/ /usr/share/nginx/html/
 
 EXPOSE 8080

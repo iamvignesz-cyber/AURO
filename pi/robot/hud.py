@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import socket
 import threading
 import time
 import urllib.parse
@@ -68,6 +69,20 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
+def _secure_equals(supplied: str, expected: str) -> bool:
+    """Constant-time comparison that also accepts non-ASCII input without raising."""
+    return hmac.compare_digest(supplied.encode("utf-8", "replace"), expected.encode("utf-8", "replace"))
+
+
+def _host_header_is_loopback(value: str) -> bool:
+    """Return True when an HTTP Host header names the local machine (blocks DNS rebinding)."""
+    try:
+        hostname = urllib.parse.urlsplit(f"//{value}").hostname
+    except ValueError:
+        return False
+    return hostname is not None and is_loopback_host(hostname)
+
+
 def _session_cookie_digest(token: str) -> str:
     """Derive a constant-length HMAC session cookie value without storing raw token."""
     return hmac.new(token.encode("utf-8"), b"meta-monkey-hud-session", hashlib.sha256).hexdigest()
@@ -94,7 +109,7 @@ def render_hud_jpeg(
 ) -> bytes | None:
     """Compose side-by-side camera + green mask HUD image and encode as JPEG bytes."""
     global _LAST_JPEG, _LAST_JPEG_TS
-    use_shared_cache = state is STATE and cfg is _CFG
+    use_shared_cache = state is STATE and cfg is HudHandler.cfg
     snap = snapshot_state() if state is STATE else state
     f = snap["frame"]
     if f is None:
@@ -133,16 +148,30 @@ def render_hud_jpeg(
     return data
 
 
+_HUD_PAGE = (
+    b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    b"<meta name='viewport' content='width=device-width, initial-scale=1'>"
+    b"<title>4WD Robot HUD</title><link rel='stylesheet' href='/hud.css'></head><body><main>"
+    b"<h1>4WD Green Line Robot - Read-Only Live HUD (camera | green mask)</h1>"
+    b"<img src='/stream' alt='Live robot camera and green HSV mask'>"
+    b"<p><a href='/status.json'>Text telemetry (JSON)</a></p></main></body></html>"
+)
+
+
 class HudHandler(BaseHTTPRequestHandler):
     """Read-only HTTP server handler for HUD (/), MJPEG stream (/stream), and telemetry (/status.json)."""
 
     auth_token: str | None = None
+    cfg: RobotConfig = _CFG
     max_conns_per_ip: int = 4
     max_total_conns: int = 16
     _conn_lock = threading.Lock()
     _ip_conns: dict[str, int] = {}
     _total_conns: int = 0
     _active_streams: int = 0
+
+    server_version = "RobotHUD"
+    sys_version = ""
 
     def setup(self) -> None:
         self.request.settimeout(5.0)
@@ -171,12 +200,13 @@ class HudHandler(BaseHTTPRequestHandler):
 
     def _is_authorized(self) -> tuple[bool, bool]:
         if not self.auth_token:
-            return True, False
+            # Token-less mode only exists on loopback binds.
+            return _host_header_is_loopback(self.headers.get("Host", "")), False
         hdr = self.headers.get("Authorization", "")
-        if hdr.startswith("Bearer ") and hmac.compare_digest(hdr[7:], self.auth_token):
+        if hdr.startswith("Bearer ") and _secure_equals(hdr[7:], self.auth_token):
             return True, False
         x_tok = self.headers.get("X-HUD-Token", "")
-        if x_tok and hmac.compare_digest(x_tok, self.auth_token):
+        if x_tok and _secure_equals(x_tok, self.auth_token):
             return True, False
         cookie_hdr = self.headers.get("Cookie", "")
         if cookie_hdr:
@@ -188,11 +218,11 @@ class HudHandler(BaseHTTPRequestHandler):
                 jar = SimpleCookie()
             if "hud_auth" in jar:
                 expected = _session_cookie_digest(self.auth_token)
-                if hmac.compare_digest(jar["hud_auth"].value, expected):
+                if _secure_equals(jar["hud_auth"].value, expected):
                     return True, False
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         tok = q.get("token", [""])[0]
-        if bool(tok) and hmac.compare_digest(tok, self.auth_token):
+        if bool(tok) and _secure_equals(tok, self.auth_token):
             return True, True
         return False, False
 
@@ -235,6 +265,16 @@ class HudHandler(BaseHTTPRequestHandler):
                 return
 
             path = urllib.parse.urlparse(self.path).path
+            if via_query and self.auth_token and path in ("/", "/index.html"):
+                # Swap the URL token for an HttpOnly cookie so it leaves the address bar and history.
+                digest = _session_cookie_digest(self.auth_token)
+                self.send_response(303)
+                self._send_common_headers()
+                self.send_header("Set-Cookie", f"hud_auth={digest}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if path == "/stream":
                 self.send_response(200)
                 self._send_common_headers()
@@ -244,7 +284,7 @@ class HudHandler(BaseHTTPRequestHandler):
                     type(self)._active_streams += 1
                 try:
                     while True:
-                        jpg = render_hud_jpeg(min_interval_s=0.1)
+                        jpg = render_hud_jpeg(cfg=self.cfg, min_interval_s=0.1)
                         if jpg:
                             self.wfile.write(
                                 b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
@@ -282,6 +322,7 @@ class HudHandler(BaseHTTPRequestHandler):
             elif path == "/hud.css":
                 css = (
                     b"body{background:#111;color:#eee;text-align:center;font-family:sans-serif;margin:1rem}"
+                    b"h1{font-size:1.2rem}a{color:#6ee7b7}"
                     b"img{width:95%;max-width:960px;border:1px solid #334;border-radius:8px}"
                 )
                 self.send_response(200)
@@ -290,20 +331,11 @@ class HudHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(css)
             elif path in ("/", "/index.html"):
-                page = (
-                    b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-                    b"<title>4WD Robot HUD</title><link rel='stylesheet' href='/hud.css'></head><body>"
-                    b"<h3>4WD Green Line Robot - Read-Only Live HUD (camera | green mask)</h3>"
-                    b"<img src='/stream' alt='Live robot camera and green HSV mask'></body></html>"
-                )
                 self.send_response(200)
                 self._send_common_headers()
-                if via_query and self.auth_token:
-                    digest = _session_cookie_digest(self.auth_token)
-                    self.send_header("Set-Cookie", f"hud_auth={digest}; HttpOnly; SameSite=Strict; Path=/")
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
-                self.wfile.write(page)
+                self.wfile.write(_HUD_PAGE)
             else:
                 self.send_response(404)
                 self._send_common_headers()
@@ -314,7 +346,13 @@ class HudHandler(BaseHTTPRequestHandler):
             self._release_ip_slot()
 
 
-def start_hud_server(port: int, host: str = _CFG.web_host, token: str | None = None) -> ThreadingHTTPServer:
+class _IPv6HudServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def start_hud_server(
+    port: int, host: str = _CFG.web_host, token: str | None = None, cfg: RobotConfig = _CFG
+) -> ThreadingHTTPServer:
     """Start daemon HTTP server for read-only live HUD diagnostics (fails closed if exposed without token)."""
     clean_token = token.strip() if token is not None else None
     if not is_loopback_host(host) and not clean_token:
@@ -322,8 +360,11 @@ def start_hud_server(port: int, host: str = _CFG.web_host, token: str | None = N
             f"Refusing unauthenticated non-loopback HUD bind on {host!r}; supply --hud-token or HUD_TOKEN."
         )
     HudHandler.auth_token = clean_token or None
-    ThreadingHTTPServer.daemon_threads = True
-    srv = ThreadingHTTPServer((host, port), HudHandler)
+    HudHandler.cfg = cfg
+    bind_host = host.strip().strip("[]")
+    server_cls = _IPv6HudServer if ":" in bind_host else ThreadingHTTPServer
+    server_cls.daemon_threads = True
+    srv = server_cls((bind_host, port), HudHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     LOG.info(
         "Live HUD server listening at http://%s:%d (auth=%s)",

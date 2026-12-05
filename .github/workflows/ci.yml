@@ -9,11 +9,36 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  firmware:
+  web:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check and simulator unit tests
+        run: |
+          node --check web/app.js
+          node --check web/sim-core.js
+          node --test tests/test_sim_core.mjs
+      - name: Build web container
+        run: docker build -t meta-monkey-web .
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install cppcheck
         run: sudo apt-get update && sudo apt-get install -y cppcheck
       - name: Run Arduino static analysis & C++ safety tests
@@ -24,12 +49,15 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: [ "3.10", "3.11", "3.12" ]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -40,7 +68,7 @@ jobs:
       - name: Shell & syntax checks
         run: |
           bash -n pi/cam_setup.sh scripts/bench_pi.sh
-          python -m py_compile pi/green_go.py tests/test_green_go.py tests/test_web_accessibility.py tests/benchmark.py
+          python -m compileall -q pi tests
           python pi/green_go.py --help
       - name: Lint, type-check, dependency audit, and security scan
         run: |
